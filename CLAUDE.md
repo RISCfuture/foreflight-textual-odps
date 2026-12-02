@@ -18,6 +18,6 @@ ForeFlight content pack that draws FAA textual obstacle departure procedures
 
 ## Code
 
-- Python 3.14 via pyenv-virtualenv (`odp`); deps in `requirements*.txt`.
+- Python 3.15 via pyenv-virtualenv (`odp`); deps in `requirements*.txt`.
 - `ruff check --fix && ruff format` before finishing; `pytest` must pass.
 - Hand-written KML 2.2 limited to the subset ForeFlight renders.

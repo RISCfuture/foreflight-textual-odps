@@ -203,7 +203,7 @@ FAA aeronautical data is in the public domain.
 ## Building locally
 
 ```sh
-pyenv virtualenv 3.14.7 odp
+pyenv virtualenv 3.15.2 odp
 pyenv activate odp
 pip install -r requirements-dev.txt
 brew install poppler
