@@ -1802,8 +1802,11 @@ class _Parser(LegParser):
 
         The name has at least one mixed-case word and no navaid type, so a
         navaid or fix is never mistaken for the airport. A lowercase "at",
-        "du", "or" or "and" joins two capitalized words ("Augusta Rgnl at Bush
-        Fld", "Truth or Consequences Muni") or hyphens ("Harriman-and-West");
+        "du", "or" or "and" joins a capitalized word to a mixed-case one or
+        an initial ("Augusta Rgnl at Bush Fld", "Troy Muni at N Kenneth
+        Campbell Fld"), never to an all-caps fix ("Smith Fld or JAWBN"), or
+        joins hyphens
+        ("Harriman-and-West");
         a word may be possessive ("Eagle's Nest"). The name ends before "at
         or" and before a direction such as "southeast bound".
         """
@@ -1829,7 +1832,7 @@ class _Parser(LegParser):
             token is not None
             and token.text in _AIRPORT_NAME_CONNECTORS
             and following is not None
-            and (following.text[0].isupper() or following.text == "-")
+            and (_is_name_word(following.text) or following.text == "-")
         )
 
     @staticmethod
@@ -1902,6 +1905,11 @@ def _all_flown_end_with_thence(groups: list[RunwayGroup]) -> bool:
 def _withholdable(group: RunwayGroup) -> bool:
     """Whether the group draws anything a later sentence could change."""
     return bool(group.legs) and not group.graphic
+
+
+def _is_name_word(word: str) -> bool:
+    """A mixed-case word or an initial: no fix or navaid ident."""
+    return word[0].isupper() and (not word.isupper() or len(word) == 1)
 
 
 def _flies_route(group: RunwayGroup) -> bool:

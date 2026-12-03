@@ -2043,6 +2043,17 @@ def test_vcoa_crossing_names_the_airport_in_its_own_words(name):
     assert parse_vcoa(text) == (VcoaGroup(("1",), None, 8400, (ProceedOnCourse(),)),)
 
 
+def test_vcoa_crossing_name_does_not_join_a_fix_to_the_airport():
+    text = (
+        "Rwy 1, obtain ATC approval for VCOA when requesting IFR clearance. Climb in "
+        "visual conditions to cross Smith Fld or JAWBN at or above 8400 before "
+        "proceeding on course."
+    )
+
+    with pytest.raises(ParseError):
+        parse_vcoa(text)
+
+
 def test_vcoa_section_for_all_runways_may_be_written_into_the_departure_procedure():
     procedure = parse_departure_procedure(
         "Rwy 7: climb on a heading between 247° CW to 071° from DER.\n"
