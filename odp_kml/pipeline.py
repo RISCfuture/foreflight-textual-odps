@@ -28,7 +28,7 @@ from .geometry import (
 )
 from .grammar import ParseError, Unparsed, parse_procedure_in_part
 from .labels import NOT_SHOWN, not_shown_lines
-from .minimums import parse_takeoff_minimums, speed_limit_for
+from .minimums import parse_takeoff_minimums, speed_limits_for
 from .normalize import normalize
 from .palette import assign_palettes
 from .procedure import (
@@ -58,14 +58,19 @@ _NO_METAFILE_AIRPORT = re.compile(
     r"\S+: block (?P<airport>\S+) has no metafile airport"
 )
 _ICAO_LENGTH = 4
-_SPEED_LIMIT = re.compile(r"\bdo not exceed\b", re.IGNORECASE)
-# A takeoff-minimums speed limit ending where the route joins a radial:
-# "do not exceed 210 KIAS until intercepting the ENI R-073".
-_RADIAL_SPEED_LIMIT = re.compile(
-    r"\bdo not exceed (?P<kias>\d{2,3}) KIAS until (?P<until>"
+# A takeoff-minimums line that is no more than a speed limit ending where the
+# route joins a radial, after any climb gradient and before any visual-climb
+# alternative: "Rwy 12, do not exceed 210 KIAS until established on MSO
+# R-163.", "Rwy 10, std with a min. climb of 400 ft per NM to 4500, do not
+# exceed 210 KIAS until intercepting the ENI R-073 or 3200-3 for climb in
+# visual conditions."
+_RADIAL_SPEED_LIMIT_LINE = re.compile(
+    r"Rwys? \d[\dLRC/, ]*?, "
+    r"(?:std\.? with a min\. climb of \d+ ft per NM to \d+, )?"
+    r"do not exceed (?P<kias>\d{2,3}) KIAS until (?P<until>"
     r"(?:established on|intercepting) (?:the )?(?P<navaid>[A-Z]{2,4}) "
-    r"R-(?P<radial>\d{1,3}))(?![\w-])",
-    re.IGNORECASE,
+    r"R-(?P<radial>\d{1,3}))"
+    r"(?: or \d{3,5}-[\d¼½¾]+ for (?:climb in visual conditions|VCOA))?\."
 )
 VCOA_PART = "VCOA"
 UNNAMED_PART = "other runways"
@@ -346,12 +351,15 @@ def _without_speed_limited(
     without a limit it has."""
     minimums = sections.takeoff_minimums or ""
     routes = [
-        _with_takeoff_speed_limit(group, speed_limit_for(minimums, group.runways))
+        _with_takeoff_speed_limit(group, speed_limits_for(minimums, group.runways))
         if _flies(group)
         else (group, None)
         for group in procedure.runway_groups
     ]
-    vcoas = [(vcoa, speed_limit_for(minimums, vcoa.runways)) for vcoa in procedure.vcoa]
+    vcoas = [
+        (vcoa, next(iter(speed_limits_for(minimums, vcoa.runways)), None))
+        for vcoa in procedure.vcoa
+    ]
     kept = dataclasses.replace(
         procedure,
         runway_groups=tuple(group for group, line in routes if line is None),
@@ -365,15 +373,16 @@ def _without_speed_limited(
 
 
 def _with_takeoff_speed_limit(
-    group: RunwayGroup, line: str | None
+    group: RunwayGroup, lines: list[str]
 ) -> tuple[RunwayGroup, str | None]:
-    """`group` limited by the one speed limit in its takeoff minimums `line`
-    when that limit ends on the radial its first leg flies ("Rwy 12, do not
-    exceed 210 KIAS until established on MSO R-163." before "climbing right
-    turn via heading 335 and MSO R-163 ..."); else `group` and the line, unread."""
-    if line is None or len(_SPEED_LIMIT.findall(line)) != 1:
-        return group, line
-    limit = _RADIAL_SPEED_LIMIT.search(line)
+    """`group` limited by the speed limit its takeoff minimums set when that
+    is the one line binding it and the line is no more than a limit ending
+    on the radial its first leg flies ("Rwy 12, do not exceed 210 KIAS until
+    established on MSO R-163." before "climbing right turn via heading 335
+    and MSO R-163 ..."); else `group` and the first such line, unread."""
+    if not lines:
+        return group, None
+    limit = _RADIAL_SPEED_LIMIT_LINE.fullmatch(lines[0]) if len(lines) == 1 else None
     first = group.legs[0]
     leg = first.then if isinstance(first, ClimbingTurn) else first
     if (
@@ -382,7 +391,7 @@ def _with_takeoff_speed_limit(
         or leg.speed is not None
         or (leg.navaid.ident, leg.radial) != (limit["navaid"], int(limit["radial"]))
     ):
-        return group, line
+        return group, lines[0]
     leg = dataclasses.replace(
         leg, speed=SpeedRestriction(int(limit["kias"]), limit["until"])
     )

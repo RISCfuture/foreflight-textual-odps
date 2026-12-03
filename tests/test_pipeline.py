@@ -271,25 +271,52 @@ class TestFindings:
         assert any(name.startswith("RWY 33") for name in lines)
         assert not any(name.startswith("RWY 15") for name in lines)
 
-    def test_takeoff_minimums_speed_limit_ending_on_the_first_radial_is_drawn(self):
+    @pytest.mark.parametrize(
+        ("minimums", "drawn"),
+        [
+            pytest.param(
+                "do not exceed 210K until established on TPH R-150 or 2500-3 for VCOA.",
+                True,
+                id="ends on the radial",
+            ),
+            pytest.param(
+                "do not exceed 210K until established on TPH R-150 and passing 6000.",
+                False,
+                id="with a condition after the radial",
+            ),
+            pytest.param(
+                "do not exceed 210K until established on TPH R-150, then 250K "
+                "until 9100.",
+                False,
+                id="with a second limit",
+            ),
+            pytest.param(
+                "do not exceed 210K until established on TPH R-150.\n"
+                "Rwy 15, do not exceed 230K until 12 DME.",
+                False,
+                id="with a second line",
+            ),
+        ],
+    )
+    def test_takeoff_minimums_speed_limit_on_the_first_radial(self, minimums, drawn):
         options = BuildOptions(cycle=CYCLE, cache_dir=Path("unused"))
         block = tph_block()
         text = block.text.replace(
             "climbing left turn direct TONOPAH (TPH) VORTAC thence...",
             "climbing left turn heading 120° and TPH R-150 to TPH VORTAC thence...",
         ).replace(
-            "320' per NM to 9100",
-            "320' per NM to 9100, do not exceed 210K until established on TPH R-150",
+            "Rwy 15, std. with a min. climb of 320' per NM to 9100 or 2500-3 for VCOA.",
+            f"Rwy 15, std. with a min. climb of 320' per NM to 9100, {minimums}",
         )
 
         outcome = process_block(
             dataclasses.replace(block, text=text), fixture_nasr(), options
         )
 
-        assert [finding.detail.split(":")[0] for finding in outcome.findings] == [
-            "VCOA"
-        ]
-        assert "≤210 KIAS" in label_texts(outcome.drawing)
+        assert [finding.detail.split(":")[0] for finding in outcome.findings] == (
+            ["VCOA"] if drawn else ["RWY 15", "VCOA"]
+        )
+        assert ("≤210 KIAS" in label_texts(outcome.drawing)) == drawn
 
 
 class TestReport:

@@ -133,14 +133,14 @@ route ("Diverse departure authorized all runways.", "Rwys 8, 26,
 NA-Environmental.", "Diverse departure NA. Use published departure
 procedures for obstacle avoidance.", or only takeoff minimums: "Rwy 14,
 std with a min. climb gradient of 280 ft/NM to 3800.") has nothing to
-draw either: the
-airport is left out of the coverage percentage, counted on its own in the
-report, and gets no "ODP NOT SHOWN" label. A speed limit printed in a
-runway's takeoff minimums is read only when it ends on the radial the
-route's first leg flies ("do not exceed 210K until established on MSO
-R-163" before "climbing right turn via heading 335 and MSO R-163 ...");
-any other withholds that runway's route, and a visual climb it may bind
-is withheld either way.
+draw either: the airport is left out of the coverage percentage, counted
+on its own in the report, and gets no "ODP NOT SHOWN" label. A speed
+limit printed in a runway's takeoff minimums is read only when it is the
+one limit there for that runway and its line says no more than a limit
+ending on the radial the route's first leg flies ("Rwy 12, do not exceed
+210K until established on MSO R-163." before "climbing right turn via
+heading 335 and MSO R-163 ..."); any other withholds that runway's
+route, and a visual climb it may bind is withheld either way.
 
 ## How it decides what to draw
 
