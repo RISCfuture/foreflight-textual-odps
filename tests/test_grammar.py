@@ -1649,22 +1649,34 @@ DDH_OR_VISUAL_CLIMB = (
 )
 
 
+EAA_VISUAL_CLIMB = (
+    "Rwy 25, climb heading 266° to 6700 before proceeding on course.\n"
+    "...for climb in visual conditions, cross Eagle airport at or above 4800 "
+    "before proceeding on course. When executing VCOA, notify ATC prior to "
+    "departure."
+)
+EAA_MINIMUMS = (
+    "Rwy 7, 4000-3 for climb in visual conditions...\n"
+    "Rwy 25, std w/min climb of 695' to 6700 or 4000-3 for climb in visual "
+    "conditions..."
+)
+
+
 @pytest.mark.parametrize(
-    ("text", "runways", "vcoa"),
+    ("text", "minimums", "runways", "vcoa"),
     [
         pytest.param(
             DDH_OR_VISUAL_CLIMB,
+            None,
             [("13",), ("31",)],
             [_vcoa(("13", "31"), 3300)],
             id='after routes ending "or..."',
         ),
         pytest.param(
-            "Rwy 25, climb heading 266° to 6700 before proceeding on course.\n"
-            "...for climb in visual conditions, cross Eagle airport at or above 4800 "
-            "before proceeding on course. When executing VCOA, notify ATC prior to "
-            "departure.",
+            EAA_VISUAL_CLIMB,
+            EAA_MINIMUMS,
             [("25",)],
-            [_vcoa(("25",), 4800)],
+            [_vcoa(("7", "25"), 4800)],
             id="after routes ending on course",
         ),
         pytest.param(
@@ -1673,24 +1685,110 @@ DDH_OR_VISUAL_CLIMB = (
             "VORTAC before proceeding on course.\n... for climb in visual "
             "conditions, cross Gnoss Fld at or above 1900 MSL then proceed direct "
             "SGD VORTAC before proceeding on course.",
+            "Rwy 13, 400-2¼ or std w/min climb of 580' per NM to 500.\n"
+            "Rwy 31, 600-2½ w/min climb of 285' per NM to 1500 or std w/min climb "
+            "of 679' per NM to 800 or 2000-2½ for climb in visual conditions...",
             [("13",), ("31",)],
             [
                 VcoaGroup(
-                    ("13", "31"),
+                    ("31",),
                     None,
                     1900,
                     (Direct(NavaidRef("SGD", NavaidType.VORTAC)), ProceedOnCourse()),
                 )
             ],
-            id="for every runway routed above",
+            id="only for the runways with a visual-climb minimum",
         ),
     ],
 )
-def test_visual_climb_on_a_line_of_its_own_is_for_the_routes_above(text, runways, vcoa):
-    procedure = parse_departure_procedure(text, airport="XXX", amendment=None)
+def test_visual_climb_on_a_line_of_its_own_is_for_the_runways_it_names(
+    text, minimums, runways, vcoa
+):
+    procedure = parse_departure_procedure(
+        text, airport="XXX", amendment=None, takeoff_minimums=minimums
+    )
 
     assert [group.runways for group in procedure.runway_groups] == runways
     assert procedure.vcoa == tuple(vcoa)
+
+
+@pytest.mark.parametrize(
+    ("text", "minimums", "signature"),
+    [
+        pytest.param(
+            EAA_VISUAL_CLIMB,
+            None,
+            "visual climb without a runway",
+            id="no runway with a visual-climb minimum",
+        ),
+        pytest.param(
+            "Rwy 7, climb heading 070° to 3000 before proceeding on course, or for "
+            "climb in visual conditions, cross Eagle airport at or above 3000 before "
+            f"proceeding on course.\n{EAA_VISUAL_CLIMB}",
+            EAA_MINIMUMS,
+            "second visual climb for a runway",
+            id="a runway with a visual climb already",
+        ),
+        pytest.param(
+            "Rwy 19, climb heading 195° to 1500 before turning on course.\n"
+            "Rwy 29, climb heading 287° to 1500 before turning on course. For climb "
+            "in visual conditions. Cross Sparta/Fort Mc Coy airport at or above "
+            "1800 MSL before proceeding on course.",
+            "Rwy 19, 500-2¾ w/min climb of 217' per NM to 1800, or 1100-2½, for "
+            "climb in visual conditions.",
+            "visual climb from a runway with no visual-climb minimum",
+            id="from a runway with no visual-climb minimum",
+        ),
+    ],
+)
+def test_visual_climb_the_takeoff_minimums_do_not_allow_is_refused(
+    text, minimums, signature
+):
+    with pytest.raises(ParseError) as error:
+        parse_departure_procedure(
+            text, airport="XXX", amendment=None, takeoff_minimums=minimums
+        )
+
+    assert error.value.signature == signature
+
+
+def test_visual_climb_after_the_shared_tail_is_for_the_runways_allowed_it():
+    procedure = parse_departure_procedure(
+        "Rwy 2, climb heading 015° to 1700, then climbing right turn direct EED "
+        "VORTAC, thence...\n"
+        "Rwys 11, 20, climbing left turn direct EED VORTAC, thence ...\n"
+        "... Climb in EED holding pattern (hold NW, right turns, 139° inbound) "
+        "to 5000 before proceeding on course. Or for climb in visual conditions "
+        "cross Needles airport at or above 3400 before proceeding on course.",
+        airport="XXX",
+        amendment=None,
+        takeoff_minimums=(
+            "Rwy 11, std w/min climb of 235' per NM to 2800, or 2600-3 for climb in "
+            "visual conditions.\nRwy 20, std w/min climb of 420' per NM to 3700, or "
+            "2600-3 for climb in visual conditions."
+        ),
+    )
+
+    assert procedure.vcoa == (_vcoa(("11", "20"), 3400),)
+
+
+def test_visual_climb_the_takeoff_minimums_do_not_allow_withholds_no_route():
+    text = (
+        "Rwy 19, climb heading 195° to 1500 before turning on course.\n"
+        "Rwy 29, climb heading 287° to 1500 before turning on course. For climb "
+        "in visual conditions. Cross Sparta/Fort Mc Coy airport at or above "
+        "1800 MSL before proceeding on course."
+    )
+
+    procedure, unparsed = read_in_part(
+        text, takeoff_minimums="Rwy 19, 1100-2½ for climb in visual conditions."
+    )
+
+    assert [group.runways for group in procedure.runway_groups] == [("19",), ("29",)]
+    assert procedure.vcoa == ()
+    assert unparsed == [
+        ((), "visual climb from a runway with no visual-climb minimum", True)
+    ]
 
 
 def test_route_ending_or_without_its_visual_climb_is_unread():
@@ -1928,6 +2026,7 @@ def test_parses_vcoa_section_wordings(text, runways, feet):
     "name",
     [
         "Truth or Consequences Muni airport",
+        "Troy Muni at N Kenneth Campbell Fld",
         "Eagle's Nest airport",
         "Rice Lake Rgnl/Carl's Fld",
         "Harriman-and-West airport",
@@ -2094,10 +2193,10 @@ def test_golden_set_parses_to_its_reviewed_ast_or_is_refused(path):
     assert parsed == from_dict(golden["procedure"])
 
 
-def sections_of(departure_procedure, vcoa=None):
+def sections_of(departure_procedure, vcoa=None, takeoff_minimums=None):
     return Sections(
         amendment=None,
-        takeoff_minimums=None,
+        takeoff_minimums=takeoff_minimums,
         departure_procedure=departure_procedure,
         vcoa=vcoa,
         obstacle_notes=None,
@@ -2105,9 +2204,9 @@ def sections_of(departure_procedure, vcoa=None):
     )
 
 
-def read_in_part(departure_procedure, vcoa=None):
+def read_in_part(departure_procedure, vcoa=None, takeoff_minimums=None):
     procedure, unparsed = parse_procedure_in_part(
-        sections_of(departure_procedure, vcoa), airport="XXX"
+        sections_of(departure_procedure, vcoa, takeoff_minimums), airport="XXX"
     )
     return procedure, [(u.runways, u.error.signature, u.vcoa) for u in unparsed]
 

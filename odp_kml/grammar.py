@@ -26,6 +26,7 @@ from .legs import (
     end_fix,
     ends_on_course,
 )
+from .minimums import visual_climb_runways
 from .normalize import normalize
 from .procedure import (
     Altitude,
@@ -68,29 +69,61 @@ class Unparsed:
 
 
 def parse_departure_procedure(
-    text: str, *, airport: str, amendment: str | None
+    text: str,
+    *,
+    airport: str,
+    amendment: str | None,
+    takeoff_minimums: str | None = None,
 ) -> Procedure:
     """Parse normalized DEPARTURE PROCEDURE text into a `Procedure` with no VCOA.
 
     A visual climb written into the section ("..., or for climb in visual
-    conditions: cross ...") becomes one of the procedure's VCOA groups.
-    Raises `ParseError` unless every token is consumed by a grammar rule.
+    conditions: cross ...") becomes one of the procedure's VCOA groups,
+    and must be for runways that `takeoff_minimums` give a visual-climb
+    minimum when they give one to any. Raises `ParseError` unless every
+    token is consumed by a grammar rule.
     """
     procedure, _ = _parse_departure_procedure(
-        text, airport=airport, amendment=amendment, in_part=False
+        text,
+        airport=airport,
+        amendment=amendment,
+        in_part=False,
+        takeoff_minimums=takeoff_minimums,
     )
     return procedure
 
 
 def _parse_departure_procedure(
-    text: str, *, airport: str, amendment: str | None, in_part: bool
+    text: str,
+    *,
+    airport: str,
+    amendment: str | None,
+    in_part: bool,
+    takeoff_minimums: str | None = None,
 ) -> tuple[Procedure, list[Unparsed]]:
-    parser = _Parser(text, in_part=in_part)
+    with_minimum = visual_climb_runways(takeoff_minimums or "")
+    parser = _Parser(text, in_part=in_part, visual_climb_runways=with_minimum)
     runway_groups, shared_tail = parser.departure_procedure()
-    procedure = Procedure(
-        airport, amendment, runway_groups, shared_tail, vcoa=parser.inline_vcoa
-    )
-    return _carry_radial_senses(procedure), parser.unparsed
+    vcoa, refused = _vcoa_with_minimums(parser.inline_vcoa, with_minimum)
+    if refused and not in_part:
+        raise refused[0].error
+    procedure = Procedure(airport, amendment, runway_groups, shared_tail, vcoa=vcoa)
+    return _carry_radial_senses(procedure), [*parser.unparsed, *refused]
+
+
+def _vcoa_with_minimums(
+    vcoa: tuple[VcoaGroup, ...], with_minimum: tuple[str, ...]
+) -> tuple[tuple[VcoaGroup, ...], list[Unparsed]]:
+    """`vcoa` split into the groups the takeoff minimums allow and those they
+    refuse: when they give any runway a visual-climb minimum, a visual climb
+    from a runway they give none is not one that runway may fly. A refused
+    climb was read whole, so it withholds no route."""
+    allowed = set(with_minimum)
+    if not allowed:
+        return vcoa, []
+    kept = tuple(group for group in vcoa if set(group.runways) <= allowed)
+    error = ParseError("visual climb from a runway with no visual-climb minimum")
+    return kept, [Unparsed((), error, vcoa=True) for group in vcoa if group not in kept]
 
 
 def parse_vcoa(
@@ -235,6 +268,7 @@ def _departure_procedure(
             airport=airport,
             amendment=sections.amendment,
             in_part=in_part,
+            takeoff_minimums=sections.takeoff_minimums,
         )
     if sections.vcoa is None:
         raise ParseError("no departure procedure section")
@@ -335,8 +369,10 @@ class _Parser(LegParser):
         known_navaids: Mapping[str, NavaidRef] | None = None,
         *,
         in_part: bool = False,
+        visual_climb_runways: tuple[str, ...] = (),
     ):
         super().__init__(text, known_navaids)
+        self._visual_climb_runways = visual_climb_runways
         self._inline_vcoa: list[VcoaGroup] = []
         self._visual_climb_end: int | None = None
         self._tail_vcoa: VcoaGroup | None = None
@@ -380,7 +416,7 @@ class _Parser(LegParser):
                 if self._statement():
                     continue
                 if self._peek_shared_visual_climb():
-                    self._shared_visual_climb(groups)
+                    self._shared_visual_climb()
                     continue
                 if self._peek(*VISUAL_CLIMB):
                     raise self._error("visual climb without a runway")
@@ -1008,7 +1044,7 @@ class _Parser(LegParser):
     def _peek_shared_visual_climb(self) -> bool:
         return self._peek("...", *VISUAL_CLIMB)
 
-    def _shared_visual_climb(self, groups: list[RunwayGroup]) -> None:
+    def _shared_visual_climb(self) -> None:
         """shared-visual-climb := "..." inline-vcoa, on a line of its own
 
         The visual climb the runways whose routes ended "or..." may fly
@@ -1016,13 +1052,15 @@ class _Parser(LegParser):
         or...⏎...for climb in visual conditions: cross ..."); after routes
         that do not end so ("Rwy 25, climb heading 266° to 6700 before
         proceeding on course.⏎...for climb in visual conditions, cross ..."),
-        the one every runway routed so far may fly.
+        the one for the runways the takeoff minimums give a visual-climb
+        minimum ("Rwy 7, 4000-3 for climb in visual conditions..."). A
+        runway with a visual climb of its own already is not given another.
         """
-        runways = self._awaiting_visual_climb or _runways_of(
-            [group for group in groups if _flies_route(group)]
-        )
+        runways = self._awaiting_visual_climb or self._visual_climb_runways
         if not runways or (self._index > 0 and not self._starts_line()):
             raise self._error("visual climb without a runway")
+        if any(set(runways) & set(group.runways) for group in self._inline_vcoa):
+            raise self._error("second visual climb for a runway")
         self._expect("...")
         self._add_inline_vcoa(self._inline_visual_climb(runways))
         self._awaiting_visual_climb = ()
@@ -1518,8 +1556,17 @@ class _Parser(LegParser):
                 legs = self._continuation(legs)
         if not ends_on_speed and self._peek_tail_vcoa(legs, continuing):
             self._expect("or")
-            self._tail_vcoa = self._inline_visual_climb(_runways_of(entering))
+            self._tail_vcoa = self._inline_visual_climb(
+                self._with_visual_climb_minimum(_runways_of(entering))
+            )
         return legs, for_all
+
+    def _with_visual_climb_minimum(self, runways: tuple[str, ...]) -> tuple[str, ...]:
+        """Those of `runways` the takeoff minimums give a visual-climb minimum,
+        when they give one to any of them; else all of `runways`, which
+        `_vcoa_with_minimums` refuses when the minimums give one elsewhere."""
+        allowed = self._visual_climb_runways
+        return tuple(runway for runway in runways if runway in allowed) or runways
 
     def _end_entering_radials(self, groups: list[RunwayGroup]) -> None:
         """radial-end-in-tail := "to" target ("," | ";")
