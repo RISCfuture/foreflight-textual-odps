@@ -13,8 +13,8 @@ import dataclasses
 import re
 
 _TAKEOFF_MINIMUMS_ENTRY = re.compile(
-    r"\bRwys? (?P<runways>\d{1,2}[LRC]?(?:/[LRC])?"
-    r"(?:\s*,\s*\d{1,2}[LRC]?(?:/[LRC])?)*)\s*,(?P<body>.*?)(?=\bRwys? \d|$)",
+    r"\bRwys? ?(?P<runways>\d{1,2}[LRC]?(?:/[LRC])?"
+    r"(?:\s*,\s*\d{1,2}[LRC]?(?:/[LRC])?)*)\s*,(?P<body>.*?)(?=\bRwys? ?\d|$)",
     re.MULTILINE,
 )
 _STANDARD_MIN_CLIMB = re.compile(

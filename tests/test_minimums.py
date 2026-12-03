@@ -7,7 +7,7 @@ def test_parses_takeoff_minimum_climb_gradients():
     text = (
         "Rwys 11, 29, NA - ATC. Rwy 15, std. with a min. climb of 320 ft per NM to "
         "9100 or 2500-3 for VCOA.\nRwys 4, 35, 300-1 or std. with a min. climb of "
-        "352 ft per NM until passing 9100.\nRwy 22, std. with a min. climb of 250 ft "
+        "352 ft per NM until passing 9100.\nRwy22, std. with a min. climb of 250 ft "
         "per NM."
     )
 
