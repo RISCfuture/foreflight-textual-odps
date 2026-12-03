@@ -2,8 +2,9 @@
 speed limits it sets.
 
 The section is advisory for gradients only, so unlike the procedure grammar
-this extractor skips what it does not recognize. The pipeline does not read
-a speed limit, so one there withholds every route it may bind.
+this extractor skips what it does not recognize. The pipeline reads a speed
+limit here only when it ends on the radial a route's first leg flies; any
+other withholds every route it may bind.
 """
 
 from __future__ import annotations
@@ -44,19 +45,16 @@ def parse_takeoff_minimums(text: str) -> dict[str, ClimbGradient]:
     }
 
 
-def speed_limit_for(text: str, runways: tuple[str, ...]) -> str | None:
-    """The first line of `text` setting a speed limit that may bind `runways`
-    ("Rwy 10, ... do not exceed 210 KIAS until intercepting the ENI R-073"),
-    or ``None``. A line naming no runway may bind any, and every line may
-    bind a route for all runways (empty `runways`)."""
-    return next(
-        (
-            line
-            for line in text.splitlines()
-            if _SPEED.search(line) and _may_bind(_named_runways(line), runways)
-        ),
-        None,
-    )
+def speed_limits_for(text: str, runways: tuple[str, ...]) -> list[str]:
+    """Every line of `text` setting a speed limit that may bind `runways`
+    ("Rwy 10, ... do not exceed 210 KIAS until intercepting the ENI R-073").
+    A line naming no runway may bind any, and every line may bind a route
+    for all runways (empty `runways`)."""
+    return [
+        line
+        for line in text.splitlines()
+        if _SPEED.search(line) and _may_bind(_named_runways(line), runways)
+    ]
 
 
 def _named_runways(line: str) -> set[str]:
