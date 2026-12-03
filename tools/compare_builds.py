@@ -3,9 +3,8 @@
 A grammar or geometry change can draw airports the fixtures never exercise,
 or quietly change ones already drawn. This snapshots every airport's outcome
 in a cycle (drawn whole, drawn in part, charted DPs only, no route, or not
-drawn), its
-findings, and a digest of every shape it draws; ``diff`` then names each
-airport gained, lost or redrawn between two snapshots.
+drawn), its findings, and a digest of every shape it draws; ``diff`` then
+names each airport gained, lost or redrawn between two snapshots.
 
 Usage::
 
