@@ -615,14 +615,6 @@ def test_until_reaching_an_altitude_ends_the_leg_there():
             id="49B turn",
         ),
         pytest.param(
-            "Rwy 1, climb to 7000 direct IDA VOR/DME, before proceeding on course.",
-            (
-                Direct(NavaidRef("IDA", NavaidType.VOR_DME), altitude=to(7000)),
-                ProceedOnCourse(),
-            ),
-            id="U02 climb",
-        ),
-        pytest.param(
             "Rwy 15, climbing left turn direct IGN VOR/DME to 1400 before "
             "proceeding on course.",
             (
@@ -642,10 +634,23 @@ def test_altitude_climbed_to_direct_to_a_fix(text, legs):
     assert group.legs == legs
 
 
-def test_altitude_before_and_after_a_direct_fix_is_refused():
-    text = "Rwy 1, climb to 7000 direct IDA VOR/DME to 8000."
-
-    assert signature_of(text) == "leg with two altitudes"
+@pytest.mark.parametrize(
+    ("text", "signature"),
+    [
+        pytest.param(
+            "Rwy 1, climb to 7000 direct IDA VOR/DME, before proceeding on course.",
+            'unsupported "climb to <alt>" before "direct"',
+            id="U02 climb",
+        ),
+        pytest.param(
+            "Rwy 1, climbing right turn to 7000 direct IDA VOR/DME to 8000.",
+            "leg with two altitudes",
+            id="before and after the fix",
+        ),
+    ],
+)
+def test_altitude_climbed_to_direct_to_a_fix_is_refused(text, signature):
+    assert signature_of(text) == signature
 
 
 def test_speed_limit_after_proceeding_on_course_limits_the_leg_before():

@@ -780,9 +780,9 @@ class LegParser(TokenStream):
         VOR R-270 to HGR VOR") joins the two as "on" does: a turn printing
         no heading can only turn onto the radial.
 
-        One before "direct" ("climbing right turn to 1900 direct AUG VOR/DME")
-        is climbed to on the way to the fix, which is where the leg ends, as
-        for a radial flown to a fix. One set off from its route by a comma
+        One before "direct" in a turn ("climbing right turn to 1900 direct
+        AUG VOR/DME") is climbed to on the way to the fix, which is where the
+        leg ends, as for a radial flown to a fix. One set off from its route by a comma
         ("climb to 3600, direct to BZA VORTAC") could end the leg short of the
         route's end or be only the altitude to reach on the way, so it is
         refused.
@@ -871,13 +871,15 @@ class LegParser(TokenStream):
 
     def _climb(self) -> Leg:
         """climb := "climb" ("on course" | direct | in-hold | straight-ahead
-        | [to-altitude] (direct | ["on"|"via"] (runway-heading | heading-range
-          | heading-leg | radial-leg)))
+        | [to-altitude] ["on"|"via"] (runway-heading | heading-range
+          | heading-leg | radial-leg))
 
         runway-heading := ("runway heading" | "rwy hdg") [until]
 
         A leading altitude ("climb to 1000 on heading 164°", "climb to 2000
-        heading 071°") ends the leg as a trailing one would.
+        heading 071°") ends the leg as a trailing one would. One before
+        "direct" ("climb to 7000 direct IDA VOR/DME") may be reached before
+        the climb turns toward the fix, so it is refused.
         """
         self._expect("climb")
         if self._accept("on", "course"):
@@ -889,7 +891,9 @@ class LegParser(TokenStream):
         if self._peek_straight_ahead():
             return self._straight_ahead()
         altitude = self._altitude_before_route()
-        leg = self._direct() if self._peek("direct") else self._climb_route()
+        if altitude is not None and self._peek("direct"):
+            raise self._error('unsupported "climb to <alt>" before "direct"')
+        leg = self._climb_route()
         return leg if altitude is None else self._with_leading_altitude(leg, altitude)
 
     def _climb_route(
