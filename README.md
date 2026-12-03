@@ -39,8 +39,11 @@ with certainty:
   with its altitude alone.
 - Radial intercepts and tracking to an altitude, fix, DME distance, or the
   navaid; an altitude climbed to on the way to a fix ("to 3000 via FSM
-  R-064 to FSM VORTAC", "R-242 to SAC VORTAC to 2000", or direct: "to
-  7000 direct RAP VORTAC") is labelled where the leg ends. A heading
+  R-064 to FSM VORTAC", "R-242 to SAC VORTAC to 2000", or on a turn
+  direct: "climbing right turn to 7000 direct RAP VORTAC") is labelled
+  where the leg ends. One before "direct" on a plain climb ("climb to 7000
+  direct IDA VOR/DME") may be reached before the climb turns toward the
+  fix, so that route is not drawn. A heading
   printed with no terminator is held until the radial that follows it is
   intercepted ("heading 170°, thence ... on RZS R-185"). A turn to
   intercept a radial with no heading printed ("climbing left turn to
