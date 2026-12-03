@@ -94,7 +94,13 @@ with certainty:
   visual conditions: cross ...").
   A visual climb on a line of its own ("...for climb in visual
   conditions: cross ...") is for the runways whose routes end "or..."
-  above it, or, when none does, for every runway routed above it.
+  above it, or, when none does, for the runways the takeoff minimums
+  give a visual-climb minimum ("Rwy 31, ... or 2000-2½ for climb in
+  visual conditions"). One after the shared tail ("... before proceeding
+  on course. Or for climb in visual conditions cross ...") is for the
+  runways flying the tail that the takeoff minimums give one. Whenever
+  the takeoff minimums give any runway one, a visual climb from a runway
+  they give none is not drawn; the routes still are.
   A visual climb that goes on "thence..." flies the shared tail after
   it, entering where the runways' routes do; the VCOA section may write
   that tail out itself ("thence...⏎...on RZS R-185 to GOLET INT").

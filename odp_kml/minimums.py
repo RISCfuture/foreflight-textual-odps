@@ -22,6 +22,9 @@ _STANDARD_MIN_CLIMB = re.compile(
 )
 _RUNWAY_ID = re.compile(r"(\d{1,2})([LRC]?)((?:/[LRC])*)")
 _SPEED = re.compile(r"\b\d{2,3} ?(?:K|KIAS|KTS?|knots)\b", re.IGNORECASE)
+_VISUAL_CLIMB_MINIMUM = re.compile(
+    r"\bfor (?:climb in visual conditions|VCOA)\b", re.IGNORECASE
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -55,6 +58,19 @@ def speed_limits_for(text: str, runways: tuple[str, ...]) -> list[str]:
         for line in text.splitlines()
         if _SPEED.search(line) and _may_bind(_named_runways(line), runways)
     ]
+
+
+def visual_climb_runways(text: str) -> tuple[str, ...]:
+    """The runways `text` gives a visual-climb minimum, in text order ("Rwy 31,
+    600-2½ ... or 2000-2½ for climb in visual conditions...")."""
+    return tuple(
+        dict.fromkeys(
+            runway
+            for entry in _TAKEOFF_MINIMUMS_ENTRY.finditer(text)
+            if _VISUAL_CLIMB_MINIMUM.search(entry["body"])
+            for runway in _runway_ids(entry["runways"])
+        )
+    )
 
 
 def _named_runways(line: str) -> set[str]:
