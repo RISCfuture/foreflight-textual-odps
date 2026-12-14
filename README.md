@@ -91,7 +91,10 @@ with certainty:
   directions ("before turning west or northwest") name no one course, so
   the route ends without a stub. A VCOA that only proceeds on course
   draws just its circle, and the stub leaving it when the text names one
-  direction.
+  direction. A route that ends "then on assigned route", "then on assigned
+  heading", "for assigned route" or "then as filed" is drawn the same way
+  as a bare "proceed on course": ATC takes the aircraft from there, so the
+  route draws as far as it is published and ends in the stub.
 - Departures from a sea lane ("Sea Lane 14, climb on heading 140° ..."),
   drawn as from a runway between NASR's ends for the water runway (`14W`,
   `32W`); "Rwy 6" at a seaplane base with no runway 6 but sea lane 6 names
@@ -189,8 +192,10 @@ with certainty:
 - Labels for everything a pilot programs: headings (`hdg 120°`),
   radials with their navaid (`SAU R-035`), DME terminators (`BAM 10 DME`),
   and speed limits (`≤200 KIAS until 9000'`, or just `≤200 KIAS` when the
-  limit ends anywhere but at an altitude). Fixes aren't labelled because
-  ForeFlight's own chart names them. Leg lengths aren't labelled.
+  limit ends anywhere but at an altitude; "do not exceed 210 KIAS" and
+  "maintain 210 KIAS" read alike, and either may end at a turn's
+  completion). Fixes aren't labelled because ForeFlight's own chart names
+  them. Leg lengths aren't labelled.
 - Each airport's lines take one of six colors, chosen so that no two
   airports within 40 NM share a color. Where an airport draws routes for
   more than one runway group, each group's lines take their own shade of

@@ -225,6 +225,18 @@ def test_speed_limit_until_leaving_an_altitude():
     )
 
 
+def test_maintain_speed_limit_inside_a_route():
+    text = (
+        "Rwy 1, climbing right turn heading 144° to 6400, maintain 210 KIAS until "
+        "completion of turn, thence...\n... direct LAS VORTAC."
+    )
+
+    (group,) = legs_of(text)
+
+    assert group.legs[-1] == Thence()
+    assert group.legs[-2].then.speed == SpeedRestriction(210, "completion of turn")
+
+
 def test_speed_limit_until_established_on_a_heading_printed_number_first():
     text = (
         "Rwy 9, climbing left turn heading 059° to 2200 before proceeding on "

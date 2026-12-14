@@ -512,7 +512,9 @@ class _Parser(LegParser):
                         legs = self._continuation(last.legs)
                     groups[-1] = dataclasses.replace(last, legs=legs)
                 if self._may_limit_only_last_route(groups):
+                    earlier = groups[:kept]
                     self._limit_last_route(groups)
+                    kept = sum(any(g is h for h in groups) for g in earlier)
                 if self._peek_thence_sentence():
                     groups[-1] = self._thence_sentence(groups[kept:], inline)
             except ParseError as error:
@@ -1062,7 +1064,7 @@ class _Parser(LegParser):
             self._index > 0
             and self._tokens[self._index - 1].text == "."
             and self._peek("thence", "...")
-        )
+        ) or self._peek(",", "thence", "...")
 
     def _thence_sentence(self, read: list[RunwayGroup], inline: int) -> RunwayGroup:
         """thence-sentence := "Thence" "...", after the sentences of the runway
@@ -1077,6 +1079,7 @@ class _Parser(LegParser):
         if last is None or not _flies_route(last) or _ends_with_thence(last.legs):
             raise self._error('"thence" without a route')
         self._continue_visual_climbs_into_tail(inline)
+        self._accept(",")
         self._expect("thence", "...")
         return _continued_to_tail(last)
 

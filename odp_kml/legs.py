@@ -201,10 +201,12 @@ class LegParser(TokenStream):
 
     def _accept_on_course(self) -> bool:
         """on-course := "proceed on course" [climb-altitude]
-        | "on course" climb-altitude | "on assigned route", a leg that leaves
-        the procedure as "before proceeding on course" does: "..., then
-        proceed on course.", "...; then on assigned route.", "..., then on
-        course to assigned altitude."."""
+        | "on course" climb-altitude | "on assigned route"
+        | "on assigned heading" | "for assigned route" | "as filed", a leg
+        that leaves the procedure as "before proceeding on course" does:
+        "..., then proceed on course.", "...; then on assigned route.", "...,
+        then on course to assigned altitude.", "..., then as filed.". ATC
+        assigns the route or heading from there."""
         if self._peek_bearing_course(2):
             return False
         if self._accept("proceed", "on", "course"):
@@ -214,7 +216,15 @@ class LegParser(TokenStream):
             self._expect("on", "course")
             self._accept_climb_altitude()
             return True
-        return self._accept("on", "assigned", "route")
+        return any(
+            self._accept(*words)
+            for words in (
+                ("on", "assigned", "route"),
+                ("on", "assigned", "heading"),
+                ("for", "assigned", "route"),
+                ("as", "filed"),
+            )
+        )
 
     def _peek_climb_altitude(self, offset: int = 0) -> bool:
         return self._peek("to", "assigned", "altitude", offset=offset) or (
@@ -351,6 +361,7 @@ class LegParser(TokenStream):
             not self._accept_any("then", "and")
             and required
             and not self._peek_unseparated_leg()
+            and not self._peek("for", "assigned", "route")
         ):
             raise self._unmatched()
 
@@ -708,12 +719,20 @@ class LegParser(TokenStream):
     # --- Speed restrictions ------------------------------------------------
 
     def _peek_speed_restriction(self) -> bool:
-        return self._peek("do", "not", "exceed") or self._peek(
-            ",", "do", "not", "exceed"
+        return self._peek_speed_lead() or (self._peek(",") and self._peek_speed_lead(1))
+
+    def _peek_speed_lead(self, offset: int = 0) -> bool:
+        """The words that open a speed limit: "do not exceed" or "maintain n
+        KIAS", which an altitude ("climb and maintain 6000") never follows
+        with "KIAS"."""
+        return self._peek("do", "not", "exceed", offset=offset) or (
+            self._peek("maintain", offset=offset)
+            and self._peek("kias", offset=offset + 2)
         )
 
     def _speed_restriction(self) -> SpeedRestriction:
-        """speed := [","] "do not exceed" n "KIAS until" speed-until"""
+        """speed := [","] ("do not exceed" | "maintain") n "KIAS until"
+        speed-until"""
         return self._speed_restriction_and_fix()[0]
 
     def _speed_restriction_and_fix(
@@ -721,7 +740,8 @@ class LegParser(TokenStream):
     ) -> tuple[SpeedRestriction, NavaidRef | FixRef | None]:
         """The speed limit, and the fix it ends at when it ends at one."""
         self._accept(",")
-        self._expect("do", "not", "exceed")
+        if not self._accept("maintain"):
+            self._expect("do", "not", "exceed")
         kias = self._integer()
         self._expect("kias", "until")
         start = self._position()
@@ -733,6 +753,7 @@ class LegParser(TokenStream):
         "heading" | radial-course [bound]) | "established direct" target
         | "established" flight-direction
         | ("reaching" | "leaving") nnnn ["MSL"] | nn.n "DME"
+        | "turn completion" | "completion of" ["the"] "turn"
         | ["crossing" | "passing"] target
 
         A climb leaves an altitude as it reaches it: "until leaving 4000".
@@ -767,6 +788,12 @@ class LegParser(TokenStream):
             self._integer()
             self._accept("msl")
             return None, None
+        if self._accept("turn", "completion"):
+            return None, None
+        if self._accept("completion", "of"):
+            self._accept("the")
+            self._expect("turn")
+            return None, None
         token = self._token()
         if token is not None and NUMBER.fullmatch(token.text):
             self._number()
@@ -797,13 +824,17 @@ class LegParser(TokenStream):
         )
 
     def _speed_sentence(self) -> tuple[SpeedRestriction, NavaidRef | FixRef | None]:
-        """speed-sentence := speed "." | "(" speed ")" "."; the limit and the
-        fix it ends at, if any."""
+        """speed-sentence := speed ("." | ↓) | "(" speed ")" "."; the limit and
+        the fix it ends at, if any.
+
+        ↓: a limit ending "until turn completion, thence..." leaves the
+        "thence" for the caller."""
         opened = self._accept("(")
         speed, fix = self._speed_restriction_and_fix()
         if opened:
             self._expect(")")
-        self._expect(".")
+        if not self._peek(",", "thence", "..."):
+            self._expect(".")
         return speed, fix
 
     def _with_speed_sentence(self, legs: tuple[Leg, ...]) -> tuple[Leg, ...]:

@@ -1123,6 +1123,9 @@ def test_parses_heading_ranges(text, groups):
         ("before turning left", (ProceedOnCourse(Turn.LEFT),)),
         (", then proceed on course.", (ProceedOnCourse(),)),
         ("; then on assigned route.", (ProceedOnCourse(),)),
+        (", then on assigned heading.", (ProceedOnCourse(),)),
+        (", then as filed.", (ProceedOnCourse(),)),
+        (" for assigned route.", (ProceedOnCourse(),)),
         ("prior to turning northbound.", (ProceedOnCourse(toward=(Compass8.N,)),)),
         ("prior to turn.", (ProceedOnCourse(),)),
         ("before turning right", (ProceedOnCourse(Turn.RIGHT),)),
@@ -1751,6 +1754,25 @@ def test_speed_limit_sentence_before_the_next_runway_limits_its_heading_range():
     assert groups[0].legs == (HeadingRange((_cw(160, 278),), speed=speed),)
 
 
+def test_speed_limit_sentence_leading_into_the_tail_limits_only_the_last_route():
+    text = (
+        "Rwy 9, climbing right turn on heading 180° thence...\n"
+        "Rwy 27, climbing left turn on heading 140°. Do not exceed 200 KIAS until "
+        "turn completion, thence...\n... direct LAS VORTAC."
+    )
+
+    procedure, unparsed = parse_procedure_in_part(
+        Sections(None, None, text, None, None, None), airport="X"
+    )
+
+    (group,) = procedure.runway_groups
+    assert group.runways == ("27",)
+    assert group.legs[0].then.speed == SpeedRestriction(200, "turn completion")
+    assert group.legs[-1] == Thence()
+    assert procedure.shared_tail == (Direct(NavaidRef("LAS", NavaidType.VORTAC)),)
+    assert [u.runways for u in unparsed] == [("9",)]
+
+
 @pytest.mark.parametrize(
     ("text", "signature"),
     [
@@ -2196,6 +2218,9 @@ def test_vcoa_section_repeating_an_inline_visual_climb_is_drawn_once():
         "established on course",
         "established south-southwest bound",
         "established south/southwest bound",
+        "turn completion",
+        "completion of turn",
+        "completion of the turn",
     ],
 )
 def test_speed_restriction_until_named_shapes(until):
@@ -2702,7 +2727,7 @@ ROUTE_19 = "Rwy 19, climb heading 190° to 5000 before proceeding on course."
         ),
         pytest.param(
             f"{ROUTE_1}\nRwy 19, climb on heading between 150° CW to 210° from DER. "
-            "Do not exceed 150 KIAS until turn completion.",
+            "Do not exceed 150 KIAS until the banana.",
             (),
             [("1",), ("19",)],
             id="an unread speed limit after the last runway, every route",
