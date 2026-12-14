@@ -3,7 +3,16 @@
 import json
 
 from odp_kml.findings import Kind, Report
-from odp_kml.issues import SyncSummary, main, render_body, render_title, sync_issues
+from odp_kml.issues import (
+    DIGEST_TITLE,
+    MAX_BODY_CHARS,
+    SyncSummary,
+    main,
+    render_body,
+    render_digest_body,
+    render_title,
+    sync_issues,
+)
 from tests.test_findings import make_finding
 
 REPO = "example/repo"
@@ -30,30 +39,33 @@ def gh_issue(number, body, title="[odp] unresolved_ref: whatever"):
     return {"number": number, "title": title, "body": body}
 
 
+def at_two_airports(**fields):
+    """Findings with one signature at two airports, so it gets its own issue."""
+    return [make_finding(airport=a, **fields) for a in ("ABQ", "TPH")]
+
+
+def report_of(findings, cycle="2026-09-03"):
+    return Report(
+        cycle=cycle,
+        airports_with_text=10,
+        drawn=0,
+        findings=findings,
+        label_count=0,
+    )
+
+
 class TestSyncIssuesDecisions:
     def test_creates_updates_leaves_unchanged_and_closes(self):
-        new_finding = make_finding(
-            kind=Kind.UNRESOLVED_REF,
-            signature='unresolved fix "NEWFX" on radial R-090',
-            airport="ABQ",
+        new_findings = at_two_airports(
+            kind=Kind.UNRESOLVED_REF, signature='unresolved fix "NEWFX" on radial R-090'
         )
-        identical_finding = make_finding(
-            kind=Kind.PARSE_FAILED,
-            signature="garbled text near line 12",
-            airport="TPH",
+        identical_findings = at_two_airports(
+            kind=Kind.PARSE_FAILED, signature="garbled text near line 12"
         )
-        changed_finding = make_finding(
-            kind=Kind.AMBIGUOUS_REF,
-            signature='ambiguous fix "DUPFX"',
-            airport="BOS",
+        changed_findings = at_two_airports(
+            kind=Kind.AMBIGUOUS_REF, signature='ambiguous fix "DUPFX"'
         )
-        report = Report(
-            cycle="2026-09-03",
-            airports_with_text=10,
-            drawn=7,
-            findings=[new_finding, identical_finding, changed_finding],
-            label_count=1,
-        )
+        report = report_of([*new_findings, *identical_findings, *changed_findings])
         groups = report.grouped()
         identical_key = next(
             k for k, fs in groups.items() if fs[0].kind == Kind.PARSE_FAILED
@@ -66,7 +78,7 @@ class TestSyncIssuesDecisions:
         identical_body = render_body(report.cycle, identical_key, groups[identical_key])
         changed_body = render_body(
             "2026-08-06", changed_key, groups[changed_key]
-        ).replace("BOS", "BOS-OLD-STALE-CONTENT")
+        ).replace("TPH", "TPH-OLD-STALE-CONTENT")
 
         existing = [
             gh_issue(10, identical_body),
@@ -80,17 +92,11 @@ class TestSyncIssuesDecisions:
         summary = sync_issues(report, repo=REPO, run=run)
 
         assert summary == SyncSummary(
-            created=[42], updated=[11], unchanged=[10], closed=[12]
+            created=[42], updated=[11], unchanged=[10], closed=[12], digest="none"
         )
 
     def test_labels_are_created_before_the_first_issue_create(self):
-        report = Report(
-            cycle="2026-09-03",
-            airports_with_text=1,
-            drawn=0,
-            findings=[make_finding(kind=Kind.RUNWAY_MISSING)],
-            label_count=0,
-        )
+        report = report_of(at_two_airports(kind=Kind.RUNWAY_MISSING))
         run = RecordingRun(issue_list="[]", create_number=7)
 
         sync_issues(report, repo=REPO, run=run)
@@ -107,15 +113,10 @@ class TestSyncIssuesDecisions:
         assert label_names == {"odp-finding", "odp-runway_missing"}
 
     def test_update_posts_still_present_comment(self):
-        finding = make_finding(
-            kind=Kind.HOLD_AMBIGUOUS, signature="ambiguous hold at FIXNAME"
-        )
-        report = Report(
-            cycle="2026-09-03",
-            airports_with_text=1,
-            drawn=0,
-            findings=[finding],
-            label_count=0,
+        report = report_of(
+            at_two_airports(
+                kind=Kind.HOLD_AMBIGUOUS, signature="ambiguous hold at FIXNAME"
+            )
         )
         key = next(iter(report.grouped()))
         stale_body = f"<!-- odp-signature: {key} -->\nsomething different"
@@ -145,6 +146,118 @@ class TestSyncIssuesDecisions:
         assert kinds == [["issue", "list"], ["issue", "comment"], ["issue", "close"]]
         assert "No longer occurs as of cycle 2026-09-03" in run.calls[1][-1]
         assert run.calls[2] == ["issue", "close", "9", "--repo", REPO]
+
+
+def digest_issue(number, report):
+    singles = {
+        k: fs for k, fs in report.grouped().items() if len({f.airport for f in fs}) == 1
+    }
+    return gh_issue(
+        number, render_digest_body(report.cycle, singles), title=DIGEST_TITLE
+    )
+
+
+class TestDigest:
+    def test_single_airport_signature_goes_to_digest_not_its_own_issue(self):
+        report = report_of(
+            [
+                *at_two_airports(kind=Kind.PARSE_FAILED, signature="shared failure"),
+                make_finding(
+                    kind=Kind.RUNWAY_MISSING,
+                    signature="lonely failure",
+                    airport="BOS",
+                    verbatim_text="verbatim BOS text",
+                ),
+            ]
+        )
+        run = RecordingRun(create_number=42)
+
+        summary = sync_issues(report, repo=REPO, run=run)
+
+        titles = [c[c.index("--title") + 1] for c in run.calls if "--title" in c]
+        assert titles == ["[odp] parse_failed: shared failure", DIGEST_TITLE]
+        assert summary.created == [42]
+        assert (summary.digest, summary.digest_number, summary.digest_sections) == (
+            "created",
+            42,
+            1,
+        )
+
+    def test_migration_closes_old_issue_pointing_at_digest(self):
+        report = report_of(
+            [make_finding(kind=Kind.PARSE_FAILED, signature="lonely", airport="BOS")]
+        )
+        key = next(iter(report.grouped()))
+        old = gh_issue(7, f"<!-- odp-signature: {key} -->\nold")
+        run = RecordingRun(
+            issue_list=json.dumps(
+                [
+                    old,
+                    {**digest_issue(30, report), "body": "<!-- odp-digest -->\nstale"},
+                ]
+            )
+        )
+
+        summary = sync_issues(report, repo=REPO, run=run)
+
+        assert summary.migrated == [7]
+        assert summary.closed == []
+        assert (summary.digest, summary.digest_number) == ("updated", 30)
+        comment = next(c for c in run.calls if c[:3] == ["issue", "comment", "7"])
+        assert comment[-1] == "Now tracked in the single-airport digest #30."
+        assert ["issue", "close", "7", "--repo", REPO] in run.calls
+
+    def test_digest_unchanged_when_body_matches(self):
+        report = report_of([make_finding(signature="lonely")])
+        run = RecordingRun(issue_list=json.dumps([digest_issue(30, report)]))
+
+        summary = sync_issues(report, repo=REPO, run=run)
+
+        assert summary.digest == "unchanged"
+        assert [c[:2] for c in run.calls] == [["issue", "list"]]
+
+    def test_digest_closes_when_no_single_airport_findings_remain(self):
+        report = report_of(at_two_airports(kind=Kind.PARSE_FAILED, signature="shared"))
+        key = next(iter(report.grouped()))
+        shared = render_body(report.cycle, key, report.grouped()[key])
+        stale_digest = gh_issue(30, "<!-- odp-digest -->\nold", title=DIGEST_TITLE)
+        run = RecordingRun(issue_list=json.dumps([gh_issue(8, shared), stale_digest]))
+
+        summary = sync_issues(report, repo=REPO, run=run)
+
+        assert (summary.digest, summary.digest_number) == ("closed", 30)
+        assert summary.unchanged == [8]
+        assert ["issue", "close", "30", "--repo", REPO] in run.calls
+
+    def test_oversized_digest_drops_verbatim_blocks_but_keeps_every_row(self):
+        findings = [
+            make_finding(
+                signature=f"failure {chr(97 + i % 26)}{chr(97 + i // 26)}",
+                airport=f"A{i:03d}",
+                verbatim_text="x" * 5000,
+            )
+            for i in range(30)
+        ]
+        singles = {str(i): [f] for i, f in enumerate(findings)}
+
+        body = render_digest_body("2026-09-03", singles)
+
+        assert len(body) <= MAX_BODY_CHARS
+        assert all(f"| A{i:03d} |" in body for i in range(30))
+        assert "omitted" in body
+        assert "```" in body
+
+    def test_digest_leaves_out_trailing_sections_when_rows_alone_overflow(self):
+        singles = {
+            str(i): [make_finding(signature=f"failure {i}", detail="d" * 2000)]
+            for i in range(50)
+        }
+
+        body = render_digest_body("2026-09-03", singles)
+
+        assert len(body) <= MAX_BODY_CHARS
+        assert "omitted" in body
+        assert body.count("| Airport |") < 50
 
 
 class TestRenderTitle:
@@ -213,15 +326,10 @@ class TestMain:
         assert "CREATE" in capsys.readouterr().out
 
     def test_without_dry_run_syncs_and_prints_summary_counts(self, tmp_path, capsys):
-        finding = make_finding(
-            kind=Kind.PARSE_FAILED, signature="garbled text near line 12"
-        )
-        report = Report(
-            cycle="2026-09-03",
-            airports_with_text=1,
-            drawn=0,
-            findings=[finding],
-            label_count=0,
+        report = report_of(
+            at_two_airports(
+                kind=Kind.PARSE_FAILED, signature="garbled text near line 12"
+            )
         )
         report_path = tmp_path / "report.json"
         report_path.write_text(report.to_json())
@@ -234,3 +342,4 @@ class TestMain:
         out = capsys.readouterr().out
         assert "created 1" in out
         assert "closed 0" in out
+        assert "digest none (0 signatures)" in out

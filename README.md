@@ -170,8 +170,11 @@ limit too, are not. Anything less certain is never drawn; it becomes a
 `Finding` instead, listed in
 `report.md` on the release for that cycle and filed as a GitHub issue,
 grouped by failure signature so one recurring problem across airports and
-cycles produces one issue. Coverage improves cycle by cycle as those
-findings get fixed.
+cycles produces one issue. A signature seen at a single airport has no
+issue of its own: all of them share one "Single-airport findings" digest
+issue, with a section per signature, and a signature that reaches a second
+airport moves out into its own issue. Coverage improves cycle by cycle as
+those findings get fixed.
 
 Certainty is judged one runway route at a time: each runway's route,
 together with the shared tail it continues into, and each VCOA. When some
