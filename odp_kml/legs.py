@@ -40,6 +40,7 @@ from .procedure import (
     NavaidType,
     ProceedOnCourse,
     Radial,
+    RadialSense,
     RunwayHeading,
     SectorBranch,
     SpeedRestriction,
@@ -684,10 +685,10 @@ class LegParser(TokenStream):
         kias = self._integer()
         self._expect("kias", "until")
         start = self._position()
-        fix = self._speed_until()
-        return SpeedRestriction(kias, self._slice_from(start)), fix
+        fix, established = self._speed_until()
+        return SpeedRestriction(kias, self._slice_from(start), established), fix
 
-    def _speed_until(self) -> NavaidRef | FixRef | None:
+    def _speed_until(self) -> tuple[NavaidRef | FixRef | None, RadialSense | None]:
         """speed-until := "established on" ("course" | heading | nnn ["°"]
         "heading" | radial-course [bound]) | "established direct" target
         | "established" flight-direction
@@ -695,39 +696,44 @@ class LegParser(TokenStream):
         | ["crossing" | "passing"] target
 
         A climb leaves an altitude as it reaches it: "until leaving 4000".
-        Returns the fix a limit ends at ("until passing LAS VORTAC"), if any.
+        Returns the fix a limit ends at ("until passing LAS VORTAC"), if any,
+        and the radial sense it ends established on, if it names one.
         """
         if self._accept("established", "on"):
             self._accept("the")
             if self._accept("course"):
-                return
+                return None, None
             if self._peek_heading():
                 self._heading()
-                return
+                return None, None
             if self._peek_integer():
                 self._compass_heading()
                 self._expect("heading")
-                return
-            self._radial_course()
+                return None, None
+            navaid, radial, outbound, _ = self._radial_course()
             self._bound()
-            return
+            if outbound is None:
+                return None, None
+            return None, RadialSense(navaid, radial, outbound)
         if self._accept("established", "direct"):
-            self._target()
-            return None
+            target = self._target()
+            if isinstance(target, NavaidRef):
+                return None, RadialSense(target, None, outbound=False)
+            return None, None
         if self._accept("established"):
             self._flight_direction()
-            return
+            return None, None
         if self._accept_any("reaching", "leaving"):
             self._integer()
             self._accept("msl")
-            return
+            return None, None
         token = self._token()
         if token is not None and NUMBER.fullmatch(token.text):
             self._number()
             self._expect("dme")
-            return
+            return None, None
         self._accept_any("crossing", "passing")
-        return self._target()
+        return self._target(), None
 
     def _flight_direction(self) -> None:
         """flight-direction := bound | compass ("-" | "/") compass "bound",

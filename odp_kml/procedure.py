@@ -147,11 +147,28 @@ Until = (
 
 
 @dataclasses.dataclass(frozen=True)
+class RadialSense:
+    """The way along a navaid's radials a speed limit ends established on:
+    one radial flown in a printed direction ("established on VXV R-336
+    southeast bound"), or, with `radial` ``None``, any radial flown toward
+    the navaid ("established direct RIW VOR")."""
+
+    navaid: NavaidRef
+    radial: int | None
+    outbound: bool
+
+
+@dataclasses.dataclass(frozen=True)
 class SpeedRestriction:
-    """A speed limit in effect until some point, e.g. "250K until 3000"."""
+    """A speed limit in effect until some point, e.g. "250K until 3000".
+
+    `established` is the radial sense the limit ends on, when its end names
+    one.
+    """
 
     kias: int
     until_phrase: str
+    established: RadialSense | None = None
 
 
 @dataclasses.dataclass(frozen=True)

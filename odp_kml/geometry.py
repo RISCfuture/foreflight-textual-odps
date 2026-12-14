@@ -1491,14 +1491,18 @@ def _intercept_radial(pen: _Pen, leg: Radial, direction: Turn | None) -> None:
     `INTERCEPT_ANGLE_DEG` off the track toward the radial, then flown as a
     heading intercepting it. Either such heading leaves the turn equally far
     abeam the radial, so the side of it that lies on picks the heading. That
-    heading is not labelled: the text gives none. An intercept with no
-    published turn direction is refused: the text may mean the heading
-    already flown, or a turn either way.
+    heading is not labelled: the text gives none. A runway's route that
+    sets out already on the radial (see `_on_joined_radial`) takes an
+    unprinted sense from the turn onto it, as `_radial` does. An intercept
+    with no published turn direction is flown as `_intercept_unturned`
+    flies it.
     """
     if direction is None:
-        raise Degenerate("intercept without a turn", repr(leg))
+        _intercept_unturned(pen, leg)
+        return
     ctx = pen.ctx
-    leg = _with_sense(ctx, leg, pen.at, None)
+    joined = _on_joined_radial(pen, leg) and pen.runway_course is not None
+    leg = _with_sense(ctx, leg, pen.at, pen.course if joined else None, direction)
     track = _tracking_course(leg, _radial_true(ctx, leg))
     side = _side(direction)
     beside = _abeam_after_turn(pen, leg, track, side, 0.0)
@@ -1511,6 +1515,41 @@ def _intercept_radial(pen: _Pen, leg: Radial, direction: Turn | None) -> None:
     heading = (track - INTERCEPT_ANGLE_DEG * sign(abeam)) % 360
     _require_heading_beside_track(pen, heading, track, direction, leg)
     _intercept_on(pen, leg, heading, direction, "to intercept ", None)
+
+
+def _intercept_unturned(pen: _Pen, leg: Radial) -> None:
+    """Intercept a radial with no turn printed from a position already on it
+    (see `_on_joined_radial`): turn the shorter way onto its track, at most
+    `UNSTATED_SENSE_TURN_DEG`, then track it as `_radial` does. Anywhere
+    else it is refused: the text may mean the heading already flown, or a
+    turn either way."""
+    if not _on_joined_radial(pen, leg):
+        raise Degenerate("intercept without a turn", repr(leg))
+    ctx = pen.ctx
+    course = pen.course if pen.runway_course is not None else None
+    leg = _with_sense(ctx, leg, pen.at, course)
+    track = _tracking_course(leg, _radial_true(ctx, leg))
+    if abs(wrap180(track - pen.course)) > UNSTATED_SENSE_TURN_DEG:
+        raise Degenerate("intercept without a turn", repr(leg))
+    _radial(pen, leg, None)
+
+
+def _on_joined_radial(pen: _Pen, leg: Radial) -> bool:
+    """Whether the aircraft is already on the radial, within
+    `ON_RADIAL_TOLERANCE_NM` and `JOINED_RADIAL_MAX_DEG` of it. A visual
+    climb's route sets out from a schematic point, so it counts only while
+    it heads for the navaid, as it sets out to: it then lies on the navaid's
+    bearing to the point the climb crosses, as many degrees off the radial
+    as that point."""
+    ctx = pen.ctx
+    navaid = ctx.xy(leg.navaid.ident)
+    along, across = along_across(sub(pen.at, navaid), _radial_true(ctx, leg))
+    heads_for_navaid = (
+        abs(wrap180(bearing(pen.at, navaid) - pen.course)) <= ON_TRACK_DEG
+    )
+    return (pen.runway_course is not None or heads_for_navaid) and _within_deflection(
+        along, across, JOINED_RADIAL_MAX_DEG, ON_RADIAL_TOLERANCE_NM
+    )
 
 
 def _roll_out_beside_radial(

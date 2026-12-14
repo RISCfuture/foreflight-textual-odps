@@ -36,6 +36,8 @@ from .procedure import (
     AtFix,
     ClimbHeading,
     ClimbingTurn,
+    CrossAt,
+    Dme,
     FixRef,
     GraphicDeparture,
     HeadingAndRadial,
@@ -47,6 +49,7 @@ from .procedure import (
     Radial,
     RunwayGroup,
     RunwayHeading,
+    SpeedRestriction,
     Thence,
     VcoaGroup,
 )
@@ -299,11 +302,16 @@ def _departure_procedure(
 
 
 def _carry_radial_senses(procedure: Procedure) -> Procedure:
-    """Give a radial printed without "inbound" or "outbound" the sense of the
-    leg after it when that leg flies the same navaid's same radial, e.g.
-    "heading 022° to intercept GLL VOR/DME R-221 to 7000... ...proceed on GLL
-    VOR/DME R-221 to GLL VOR/DME" (inbound). A runway group's last leg
-    before "thence" is followed by the shared tail's first leg.
+    """Give a radial printed without "inbound" or "outbound" the sense the
+    text gives it elsewhere: that of the leg after it when that leg flies the
+    same navaid's same radial, e.g. "heading 022° to intercept GLL VOR/DME
+    R-221 to 7000... ...proceed on GLL VOR/DME R-221 to GLL VOR/DME"
+    (inbound); inbound when the leg after it crosses its navaid and it names
+    no other end ("to intercept FRA VORTAC R-230. Cross FRA VORTAC at or
+    above 6000"); else that of a speed limit on it, or on the visual climb
+    flying it, ending established on it ("Do not exceed 240K until
+    established direct RIW VOR"). A runway group's last leg before "thence"
+    is followed by the shared tail's first leg.
     """
     tail = procedure.shared_tail
     return dataclasses.replace(
@@ -314,39 +322,76 @@ def _carry_radial_senses(procedure: Procedure) -> Procedure:
         ),
         shared_tail=_carried(tail, None) if tail is not None else None,
         vcoa=tuple(
-            dataclasses.replace(group, then=_carried(group.then, None))
+            dataclasses.replace(group, then=_carried(group.then, None, group.speed))
             for group in procedure.vcoa
         ),
     )
 
 
 def _carried(
-    legs: tuple[Leg, ...], shared_tail: tuple[Leg, ...] | None
+    legs: tuple[Leg, ...],
+    shared_tail: tuple[Leg, ...] | None,
+    limit: SpeedRestriction | None = None,
 ) -> tuple[Leg, ...]:
     carried = list(legs)
     for index in reversed(range(len(carried))):
         following = carried[index + 1] if index + 1 < len(carried) else None
         if isinstance(following, Thence) and shared_tail:
             following = shared_tail[0]
-        carried[index] = _with_sense_of(carried[index], following)
+        carried[index] = _with_sense_of(carried[index], following, limit)
     return tuple(carried)
 
 
-def _with_sense_of(leg: Leg, following: Leg | None) -> Leg:
+def _with_sense_of(
+    leg: Leg, following: Leg | None, limit: SpeedRestriction | None
+) -> Leg:
     if isinstance(leg, ClimbingTurn):
-        return dataclasses.replace(leg, then=_with_sense_of(leg.then, following))
+        return dataclasses.replace(leg, then=_with_sense_of(leg.then, following, limit))
+    if not isinstance(leg, Radial | HeadingAndRadial) or leg.outbound is not None:
+        return leg
     if isinstance(following, ClimbingTurn):
         following = following.then
+    outbound = _following_sense(leg, following)
+    if outbound is None:
+        outbound = _established_sense(leg, leg.speed, own=True)
+    if outbound is None:
+        outbound = _established_sense(leg, limit, own=False)
+    return dataclasses.replace(leg, outbound=outbound)
+
+
+def _following_sense(
+    leg: Radial | HeadingAndRadial, following: Leg | None
+) -> bool | None:
+    """The sense of `leg` that the leg after it shows, if any."""
+    match following:
+        case Radial() | HeadingAndRadial() if (
+            following.navaid.ident == leg.navaid.ident
+            and following.radial == leg.radial
+        ):
+            return following.outbound
+        case CrossAt(fix=fix) if leg.until is None and fix.ident == leg.navaid.ident:
+            return False
+    return None
+
+
+def _established_sense(
+    leg: Radial | HeadingAndRadial, limit: SpeedRestriction | None, *, own: bool
+) -> bool | None:
+    """The sense of `leg` that a speed limit ending established on it names:
+    one naming its radial, or, when the limit is `leg`'s `own`, one naming
+    only its navaid ("until established direct RIW VOR"), which only that
+    leg can end. A leg ending at a fix or DME distance takes its sense from
+    that end instead."""
+    sense = limit.established if limit is not None else None
     if (
-        isinstance(leg, Radial | HeadingAndRadial)
-        and leg.outbound is None
-        and isinstance(following, Radial | HeadingAndRadial)
-        and following.outbound is not None
-        and following.navaid.ident == leg.navaid.ident
-        and following.radial == leg.radial
+        sense is None
+        or sense.navaid.ident != leg.navaid.ident
+        or isinstance(leg.until, AtFix | Dme)
     ):
-        return dataclasses.replace(leg, outbound=following.outbound)
-    return leg
+        return None
+    if sense.radial == leg.radial or (sense.radial is None and own):
+        return sense.outbound
+    return None
 
 
 def _named_navaids(procedure: Procedure) -> dict[str, NavaidRef]:

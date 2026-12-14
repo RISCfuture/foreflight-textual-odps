@@ -57,11 +57,20 @@ with certainty:
   unlabelled 45° intercept heading, on the side of the radial the turn
   leaves the aircraft. A turn that would roll out on the radial's course
   within 0.5 NM of it rolls out there and converges on the radial at 20°.
-  It is not drawn when no turn direction is printed, when the published
-  turn onto the 45° or 20° heading and the one onto the radial's course
-  differ by more than 45° (as for a route already converging on the
-  radial), nor when that turn exceeds 270°, so a short turn the other way
-  would reach the heading.
+  It is not drawn when the published turn onto the 45° or 20° heading and
+  the one onto the radial's course differ by more than 45° (as for a route
+  already converging on the radial), nor when that turn exceeds 270°, so a
+  short turn the other way would reach the heading. With no turn
+  direction printed ("then intercept CVV R-014"), it is drawn only from a
+  route already on the radial, which turns the shorter way onto the
+  radial's course; a visual climb's route is on it when the point it
+  crosses is. A radial printed without "inbound" or "outbound" takes the
+  sense the text gives it elsewhere: the same radial flown next, a
+  crossing of its navaid next when nothing else ends it ("to intercept FRA
+  VORTAC R-230. Cross FRA VORTAC at or above 6000"), or a speed limit on
+  it ending established on it ("until established direct RIW VOR", or, on
+  a visual climb flying it, "until established on VXV R-336 southeast
+  bound").
 - "Proceed on course" after a runway's legs as a short dashed stub, bent
   toward any published turn restriction. A published direction ("before
   proceeding northbound", read against true north) turns the stub onto
@@ -261,7 +270,8 @@ used whenever the text does not otherwise constrain the geometry:
 | Turn rolling out close beside the radial to intercept | Within 0.5 NM of it: roll out on the radial's course, then converge on the radial at 20° |
 | Route on a radial's course beside the radial | Joined from within 0.5 NM of it or within half-scale deflection (5° from the navaid, at most 2 NM), at which a pilot counts as established on a course; more than 0.5 NM off, converging on it at 20° |
 | Printed heading already on its radial | Joined when a runway's route has rolled out within half-scale of the radial on a heading within 15° of it, else within 0.5 NM and 3° of it |
-| Radial sense not printed, flown to an altitude | Within 60° of the printed heading, else of a runway route's course, or 60°–120° into its stated turn (all routes into a shared tail agreeing) |
+| Radial sense not printed, flown to an altitude | Within 60° of the printed heading, else of a runway route's course, or 60°–120° into its stated turn (all routes into a shared tail agreeing); a turn to intercept it takes it so only from within 0.5 NM and 3° of the radial |
+| Intercept with no turn printed ("then intercept CVV R-014") | Only from within 0.5 NM and 3° of the radial: the shorter turn onto its course, at most 60° |
 | Course printed as a compass direction ("before proceeding northbound") | The direction's true bearing, turned onto the shorter way unless the side is printed; no stub for two directions ("west or northwest") |
 | Fix where a radial leg ends | Reached within 0.5 NM abeam of it, the half-scale deflection; a hold or sector branch there sets out from the fix itself, joined to it by a line from where the radial ends |
 | Airway direction of flight ("westbound on V326") | The one way along the airway from the fix whose first segment lies within 67.5° of the direction, read as magnetic at the airport |

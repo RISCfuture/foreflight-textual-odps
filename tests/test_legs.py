@@ -24,6 +24,7 @@ from odp_kml.procedure import (
     NavaidType,
     ProceedOnCourse,
     Radial,
+    RadialSense,
     RunwayGroup,
     SpeedRestriction,
     StraightAhead,
@@ -708,17 +709,27 @@ def test_speed_limit_after_a_route_that_only_goes_on_course_is_refused():
         )
 
 
-def test_speed_limit_until_established_direct_a_navaid():
+RIW = NavaidRef("RIW", NavaidType.VOR)
+
+
+@pytest.mark.parametrize(
+    ("until", "sense"),
+    [
+        ("established direct RIW VOR", RadialSense(RIW, None, outbound=False)),
+        ("established on RIW VOR R-220 southwest bound", RadialSense(RIW, 220, True)),
+        ("established on RIW VOR R-220", None),
+        ("established direct LANDR", None),
+    ],
+)
+def test_speed_limit_until_established_names_the_radial_sense_it_ends_on(until, sense):
     text = (
         "Rwy 22, climbing right turn to intercept RIW VOR R-220 to 8500 before "
-        "proceeding on course. Do not exceed 240K until established direct RIW VOR."
+        f"proceeding on course. Do not exceed 240K until {until}."
     )
 
     (group,) = legs_of(text)
 
-    assert group.legs[0].then.speed == SpeedRestriction(
-        240, "established direct RIW VOR"
-    )
+    assert group.legs[0].then.speed == SpeedRestriction(240, until, sense)
 
 
 def test_before_proceeding_bound_on_a_radial_flies_it():

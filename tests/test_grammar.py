@@ -1289,6 +1289,44 @@ def test_radial_takes_the_sense_of_the_same_radial_flown_next():
     assert procedure.shared_tail[0].outbound is False
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        (
+            "Rwys 29L/R, climb heading 292° to 2500, then climbing right turn "
+            "heading 350° to intercept FRA VORTAC R-230. Cross FRA VORTAC at or "
+            "above 6000."
+        ),
+        (
+            "Rwy 22, climbing right turn to intercept FRA VOR R-230 to 8500 before "
+            "proceeding on course. Do not exceed 240 KIAS until established direct "
+            "FRA VOR."
+        ),
+    ],
+    ids=["crossing its navaid next", "speed limit until direct its navaid"],
+)
+def test_radial_is_inbound_when_the_route_flies_to_its_navaid(text):
+    (group,) = parse_departure_procedure(
+        text, airport="X", amendment=None
+    ).runway_groups
+
+    (radial,) = [leg.then for leg in group.legs if isinstance(leg, ClimbingTurn)]
+    assert radial.outbound is False
+
+
+def test_visual_climb_radial_takes_the_direction_its_speed_limit_names():
+    vcoa = (
+        "Rwy 5, obtain ATC approval for VCOA when requesting IFR clearance. Climb "
+        "in visual conditions to cross Colonel Tommy C Stiner Airfield at or above "
+        "2600 then proceed on VXV R-336 to 3400 before proceeding on course. Do "
+        "not exceed 210 KIAS until established on VXV R-336 southeast bound."
+    )
+
+    (group,) = parse_procedure(sections_of(None, vcoa), airport="JAU").vcoa
+
+    assert group.then[0].outbound is False
+
+
 def test_radial_sense_is_not_taken_from_a_different_radial():
     text = (
         "Rwy 11, climb heading 022° to join GLL VOR/DME R-221 to 7000, then "
@@ -2149,7 +2187,6 @@ def test_vcoa_section_repeating_an_inline_visual_climb_is_drawn_once():
         "ABC VOR",
         "12 DME",
         "established on course",
-        "established on ABC R-336 southeast bound",
         "established south-southwest bound",
         "established south/southwest bound",
     ],

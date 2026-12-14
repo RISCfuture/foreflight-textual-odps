@@ -419,6 +419,60 @@ def test_turn_to_intercept_is_degenerate(first, leg, vor, signature):
     assert raised.value.signature == signature
 
 
+CLIMB_NORTH = ClimbHeading(magnetic(0), feet(7000))
+
+
+def joining_without_a_turn(radial: int, x: float, y: float) -> ResolvedProcedure:
+    """RWY 36 climbs north to 7000, 9.825 NM out, onto R-`radial` (true)
+    outbound, 10 NM from a VOR at (`x`, `y`), then intercepts it with no
+    turn printed."""
+    vor = NavaidRef("VOR")
+    leg = Radial(vor, magnetic(radial), True, Dme(vor, 15.0), intercept=True)
+    return resolved(group(CLIMB_NORTH, leg), points=(point("VOR", x, y, VARIATION),))
+
+
+@pytest.mark.parametrize(
+    ("procedure", "end"),
+    [
+        (joining_without_a_turn(30, -5.0, 9.825 - 5 * math.sqrt(3)), (2.5, 14.16)),
+        (joining_without_a_turn(90, -10.0, 9.825), None),
+        (
+            resolved(
+                vcoa=(
+                    VcoaGroup(
+                        (),
+                        None,
+                        7000,
+                        (
+                            Radial(
+                                NavaidRef("VOR"),
+                                magnetic(180),
+                                False,
+                                AtFix(NavaidRef("VOR")),
+                                intercept=True,
+                            ),
+                        ),
+                    ),
+                ),
+                points=(point("VOR", 0.0, 15.0, VARIATION),),
+            ),
+            (0.0, 15.0),
+        ),
+    ],
+    ids=["30 degree turn", "90 degree turn", "visual climb crossing the radial"],
+)
+def test_intercept_with_no_turn_joins_the_radial_it_is_on(procedure, end):
+    """With no turn printed, a route on the radial turns the shorter way onto
+    its course, up to 60°; a visual climb crossing the airport on R-180 of
+    the VOR flies it inbound."""
+    if end:
+        assert route_vertices(draw(procedure))[-1] == pytest.approx(end, abs=0.01)
+    else:
+        with pytest.raises(Degenerate) as raised:
+            draw(procedure)
+        assert raised.value.signature == "intercept without a turn"
+
+
 def test_heading_with_no_terminator_is_held_until_the_tail_radial():
     """Both runways hold their headings until R-270 (true), 5 NM north."""
     vor = NavaidRef("VOR")
@@ -1089,13 +1143,34 @@ def test_unstated_radial_sense_is_toward_where_the_leg_ends(until, outbound):
             None,
         ),
         (HeadingAndRadial(magnetic(45), NavaidRef("SOUTH"), magnetic(0), None), None),
+        (
+            ClimbingTurn(
+                Turn.RIGHT,
+                Radial(
+                    NavaidRef("EAST"), magnetic(270), None, feet(7000), intercept=True
+                ),
+            ),
+            "inbound",
+        ),
+        (
+            ClimbingTurn(
+                Turn.RIGHT,
+                Radial(
+                    NavaidRef("WEST"), magnetic(270), None, feet(7000), intercept=True
+                ),
+            ),
+            None,
+        ),
     ],
 )
 def test_unstated_radial_sense_to_an_altitude_is_the_way_it_is_turned_onto(leg, sense):
-    """RWY 36 reaches its turn start on R-360 (true) of VOR, 10 NM out on
-    R-270 of WEST after turning, and 8 NM up R-360 of SOUTH."""
+    """RWY 36 reaches its turn start on R-360 (true) of VOR and 10 NM out on
+    R-270 of EAST, 10 NM out on R-270 of WEST after turning, and 8 NM up
+    R-360 of SOUTH. An intercept takes its sense from the turn only when it
+    turns from on the radial."""
     points = (
         point("VOR", 0.0, 0.0, VARIATION),
+        point("EAST", 10.0, 2.0, VARIATION),
         point("WEST", 10.0, 2.0 + R, VARIATION),
         point("SOUTH", 3.0, -6.0, VARIATION),
     )
