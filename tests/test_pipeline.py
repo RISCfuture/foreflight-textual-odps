@@ -118,6 +118,18 @@ def with_procedure(block, text):
     return dataclasses.replace(block, text=f"{head}DEPARTURE PROCEDURE:\n{text}")
 
 
+def with_sea_lane(data, lid):
+    """`data` with sea lane 14W/32W added at airport `lid`, by its first runway."""
+    airport = data.airports[lid]
+    ends = tuple(
+        dataclasses.replace(end, id=f"{end_id}W")
+        for end, end_id in zip(airport.runways[0].ends, ("14", "32"), strict=True)
+    )
+    lane = nasr.Runway("14W/32W", airport.runways[0].length_ft, ends)
+    airport = dataclasses.replace(airport, runways=(*airport.runways, lane))
+    return dataclasses.replace(data, airports={**data.airports, lid: airport})
+
+
 def tph_block():
     blocks, _ = extract_blocks(FIXTURES / "pdf" / "SW4TO-excerpt.pdf", "SW4")
     return next(block for block in blocks if block.lid == "TPH")
@@ -156,6 +168,25 @@ class TestDrawings:
         assert outcome.findings == ()
         styles = {s.style for s in outcome.drawing.shapes if isinstance(s, Polyline)}
         assert styles == {Style.VCOA, Style.ROUTE, Style.HOLD}
+
+    def test_route_for_all_runways_is_flown_from_every_runway_end(self):
+        options = BuildOptions(cycle=CYCLE, cache_dir=Path("unused"))
+        tph = fixture_nasr().airports["TPH"]
+        ends = {end.id for runway in tph.runways for end in runway.ends}
+
+        outcome = process_block(
+            with_procedure(tph_block(), "All runways, climb heading 360° to 9000."),
+            with_sea_lane(fixture_nasr(), "TPH"),
+            options,
+        )
+
+        assert outcome.findings == ()
+        starts = {
+            line.name.split(":")[0]
+            for line in outcome.drawing.shapes
+            if isinstance(line, Polyline) and line.style == Style.ROUTE
+        }
+        assert starts == {f"RWY {end}" for end in ends}
 
     def test_runways_that_draw_are_drawn_beside_one_that_does_not(self):
         options = BuildOptions(cycle=CYCLE, cache_dir=Path("unused"))

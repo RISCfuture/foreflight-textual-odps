@@ -104,6 +104,12 @@ with certainty:
   ("East Helipad", or "Helipad C" where NASR lists H1 to H5) names no pad
   NASR places, so its route is not drawn and the "ODP NOT SHOWN" label
   names it (`EAST HELIPAD`).
+- A route written for all runways ("All runways, climb direct ILA VORTAC.")
+  is flown from every runway end NASR gives the airport, not from its sea
+  lanes or helipads. It is not drawn beside any other route in the section,
+  which could be flown from the same runway instead of it, nor when it
+  climbs within a heading range. A route written for all sea lanes is not
+  drawn.
 - Alternative climbs for one runway that differ only in altitude and turn
   direction ("climb heading 167° to 2700 before turning right. Climb
   heading 167° to 3400 before turning left."), each drawn to its own stub.

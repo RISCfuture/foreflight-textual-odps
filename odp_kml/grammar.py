@@ -258,7 +258,7 @@ def _without_unread_runways(
     def unread(group: RunwayGroup | VcoaGroup) -> ParseError | None:
         if everywhere is not None:
             return everywhere
-        if isinstance(group, VcoaGroup) and not group.runways:
+        if not group.runways:
             return next(iter(errors.values()), None)
         return next((errors[r] for r in group.runways if r in errors), None)
 
@@ -551,6 +551,7 @@ class _Parser(LegParser):
         _require_routes_for_turns(groups, shared_tail)
         for group in groups:
             _require_no_dp_for_every_runway(group, groups)
+            _require_no_route_beside_every_runway(group, groups)
             self._require_sole_reading(group, groups, tail=shared_tail is not None)
         self._join_visual_climbs_to_tail(shared_tail, None)
         for vcoa in self._inline_vcoa:
@@ -587,6 +588,7 @@ class _Parser(LegParser):
                 try:
                     _require_routes_for_turns([group], shared_tail)
                     _require_no_dp_for_every_runway(group, groups)
+                    _require_no_route_beside_every_runway(group, groups)
                     self._require_sole_reading(
                         group,
                         groups,
@@ -871,17 +873,20 @@ class _Parser(LegParser):
                            | graphic-dp | vcoa-only | [diverse-lead-in] legs
                              range-alternative* turn-alternative*
                              [vcoa-alternative])
-                         | all-runways (graphic-dp | vcoa-only)
+                         | ("All Rwys" | "All runways" | "All Sea Lanes") ","
+                           all-runways
 
         A runway whose only procedure is a visual climb yields no runway group;
         its VCOA group joins `inline_vcoa`. Each alternative to a heading range
         ("All other courses: …", "or climb on a heading between …") and each
         turn alternative is another group for the same runways.
         """
-        if self._accept_all_runways():
+        if self._peek_all_runways():
+            sea_lanes = self._peek("all", "sea", "lanes")
+            self._accept_all_runways()
             self._header_runways = ()
             self._expect(",")
-            return self._all_runways_group()
+            return self._all_runways_group(sea_lanes=sea_lanes)
         if self._peek("vcoa", "all"):
             return self._vcoa_for_all_runways()
         runways = self._runway_header()
@@ -1212,12 +1217,22 @@ class _Parser(LegParser):
         self._add_inline_vcoa(self._vcoa_group(()))
         return []
 
-    def _all_runways_group(self) -> list[RunwayGroup]:
+    def _all_runways_group(self, *, sea_lanes: bool) -> list[RunwayGroup]:
+        """all-runways := graphic-dp | vcoa-only | legs
+
+        Legs for every runway that climb within a heading range are left
+        unread, as are legs for every sea lane. The group names no runway;
+        drawing flies it from every runway end NASR gives the airport."""
         if self._peek_graphic_departure():
             return [RunwayGroup((), (self._graphic_departure(),))]
         if self._vcoa_only(()):
             return []
-        raise self._error('unsupported "all runways" group')
+        if sea_lanes:
+            raise self._error('unsupported "all sea lanes" group')
+        group = RunwayGroup((), self._flown_legs())
+        if _has_heading_range(group) or group.climb_gradient_only:
+            raise self._error('unsupported "all runways" group')
+        return [group]
 
     def _vcoa_only(self, runways: tuple[str, ...]) -> bool:
         """vcoa-only := inline-vcoa | atc-approval visual-climb [notify-atc]"""
@@ -2015,6 +2030,9 @@ class _Parser(LegParser):
             self._expect_any(",", ":")
         return ()
 
+    def _peek_all_runways(self) -> bool:
+        return any(self._peek(*words) for words in _ALL_RUNWAYS)
+
     def _accept_all_runways(self) -> bool:
         return any(self._accept(*words) for words in _ALL_RUNWAYS)
 
@@ -2031,12 +2049,13 @@ class _Parser(LegParser):
         return True
 
     def _visual_climb(self, runways: tuple[str, ...]) -> VcoaGroup:
-        """visual-climb := [equipment] "climb in visual conditions" [","] "to
-        cross" crossing"""
+        """visual-climb := [equipment] "climb in visual conditions" [","] "to"
+        ["cross"] crossing"""
         self._equipment_note()
         self._expect("climb", "in", "visual", "conditions")
         self._accept(",")
-        self._expect("to", "cross")
+        self._expect("to")
+        self._accept("cross")
         return self._crossing(runways)
 
     def _crossing(self, runways: tuple[str, ...]) -> VcoaGroup:
@@ -2103,8 +2122,9 @@ class _Parser(LegParser):
         Campbell Fld"), never to an all-caps fix ("Smith Fld or JAWBN"), or
         joins hyphens
         ("Harriman-and-West");
-        a word may be possessive ("Eagle's Nest"). The name ends before "at
-        or" and before a direction such as "southeast bound".
+        a word may be possessive ("Eagle's Nest"). The first word may be
+        printed in lowercase ("coastal Carolina Rgnl airport"). The name ends
+        before "at or" and before a direction such as "southeast bound".
         """
         start = self._index
         while not self._peek("at", "or") and not self._peek_bound():
@@ -2114,6 +2134,7 @@ class _Parser(LegParser):
             if not (
                 self._is_airport_name_token(self._token())
                 or self._peek_name_connector()
+                or self._peek_lowercase_name_start(start)
             ):
                 break
             self._index += 1
@@ -2122,6 +2143,17 @@ class _Parser(LegParser):
             self._index = start
             raise self._unmatched()
         self._accept("seaplane", "base")
+
+    def _peek_lowercase_name_start(self, start: int) -> bool:
+        token, following = self._token(), self._token(1)
+        return (
+            self._index == start
+            and token is not None
+            and token.text.isalpha()
+            and token.text.islower()
+            and following is not None
+            and _is_name_word(following.text)
+        )
 
     def _peek_name_connector(self) -> bool:
         token, following = self._token(), self._token(1)
@@ -2276,6 +2308,20 @@ def _require_no_dp_for_every_runway(
         other.graphic and not other.runways for other in groups
     ):
         raise ParseError("route beside a charted DP for every runway", "", 0)
+
+
+def _require_no_route_beside_every_runway(
+    group: RunwayGroup, groups: list[RunwayGroup]
+) -> None:
+    """A route for every runway beside another route could be flown from a
+    runway the other names, instead of it or as well, so both are refused."""
+    if _withholdable(group) and any(
+        other is not group
+        and _withholdable(other)
+        and not (group.runways and other.runways)
+        for other in groups
+    ):
+        raise ParseError("route for every runway beside another route", "", 0)
 
 
 def _require_vcoa_runways_open(vcoa: VcoaGroup, groups: Iterable[RunwayGroup]) -> None:

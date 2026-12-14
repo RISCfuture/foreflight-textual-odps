@@ -32,6 +32,7 @@ from .minimums import parse_takeoff_minimums, speed_limits_for
 from .normalize import normalize
 from .palette import assign_palettes
 from .procedure import (
+    SEA_LANE_SUFFIX,
     ClimbingTurn,
     HeadingAndRadial,
     Procedure,
@@ -424,6 +425,7 @@ def _draw_in_part(
     part draws. ``None`` when there is no part to draw.
     """
     airport = find_airport(nasr_data, lid)
+    procedure = _from_every_runway(procedure, airport)
     min_climb = parse_takeoff_minimums(sections.takeoff_minimums or "")
 
     def traced(part: Procedure) -> AirportDrawing:
@@ -447,6 +449,40 @@ def _draw_in_part(
     if not drawings:
         raise whole_error
     return lay_out_wedges(_merged(drawings), params), failed
+
+
+def _from_every_runway(procedure: Procedure, airport: nasr.Airport) -> Procedure:
+    """`procedure` with each route written for all runways ("All runways,
+    climb direct ILA VORTAC.") flown from every runway end of `airport`, not
+    its sea lanes. Raises `ResolveError` when the airport has no runway."""
+    if not any(
+        _flies(group) and not group.runways for group in procedure.runway_groups
+    ):
+        return procedure
+    every = _runway_ends(airport)
+    if not every:
+        raise ResolveError(
+            Kind.RUNWAY_MISSING, "route for every runway without a runway", airport.lid
+        )
+    return dataclasses.replace(
+        procedure,
+        runway_groups=tuple(
+            dataclasses.replace(group, runways=every)
+            if _flies(group) and not group.runways
+            else group
+            for group in procedure.runway_groups
+        ),
+    )
+
+
+def _runway_ends(airport: nasr.Airport) -> tuple[str, ...]:
+    """The id of every runway end at `airport`, leaving out its sea lanes."""
+    return tuple(
+        end.id
+        for runway in airport.runways
+        for end in runway.ends
+        if not end.id.endswith(SEA_LANE_SUFFIX)
+    )
 
 
 def _parts(procedure: Procedure) -> list[tuple[str, Procedure]]:

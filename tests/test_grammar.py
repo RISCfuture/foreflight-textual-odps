@@ -716,8 +716,19 @@ def test_parses_leg_shapes(text, groups, shared_tail):
             "visual climb without a runway",
         ),
         (
-            "All runways, climb heading 360° to 5000.",
+            "All runways, climb on a heading between 350° CW to 162° from DER.",
             'unsupported "all runways" group',
+        ),
+        (
+            (
+                "Rwy 3, climb heading 030° to 1700 before turning right.\n"
+                "All runways, climb direct ILA VORTAC."
+            ),
+            "route for every runway beside another route",
+        ),
+        (
+            "All Sea Lanes, climb heading 360° to 5000.",
+            'unsupported "all sea lanes" group',
         ),
         (
             "Use published departure procedures.",
@@ -917,6 +928,11 @@ def test_rejects_unsupported_text(text, signature):
             "All Rwys, use NASWI TWO (OBSTACLE) DEPARTURE.",
             [RunwayGroup((), (GraphicDeparture("NASWI TWO (OBSTACLE)"),))],
             id="all runways",
+        ),
+        pytest.param(
+            "All runways, climb heading 360° to 5000.",
+            [RunwayGroup((), (ClimbHeading(360, to(5000)),))],
+            id="a route for every runway",
         ),
         pytest.param(
             "Rwy 8, climb heading 080° to 5000 before proceeding on course.\n"
@@ -2347,6 +2363,14 @@ def test_parses_vcoa_for_all_runways(text):
             3800,
             id="every sea lane, crossing the seaplane base",
         ),
+        pytest.param(
+            "All Rwys, obtain ATC approval for VCOA when requesting IFR clearance. "
+            "Climb in visual conditions to Test airport at or above 9200 before "
+            "proceeding on course.",
+            (),
+            9200,
+            id="no cross",
+        ),
     ],
 )
 def test_parses_vcoa_section_wordings(text, runways, feet):
@@ -2362,6 +2386,7 @@ def test_parses_vcoa_section_wordings(text, runways, feet):
         "Rice Lake Rgnl/Carl's Fld",
         "Harriman-and-West airport",
         "Sparta/Fort Mc Coy airport",
+        "coastal Carolina Rgnl airport",
     ],
 )
 def test_vcoa_crossing_names_the_airport_in_its_own_words(name):

@@ -48,6 +48,12 @@ def _join_navaid_slash(text: str) -> str:
     return re.sub(r"\b(VOR|NDB)/\s+DME\b", r"\1/DME", text)
 
 
+def _space_navaid_types(text: str) -> str:
+    """``MPVVOR/DME``, a navaid's ident printed without the space before its
+    type, reads ``MPV VOR/DME``."""
+    return re.sub(r"\b([A-Z]{3})(VORTAC|VOR/DME|VOR|NDB)\b", r"\1 \2", text)
+
+
 def _hyphenate_climb_in_hold(text: str) -> str:
     """``climb-in hold``, ``climb-in- hold``, ``climb-in -hold`` and ``climb
     in- hold``, a hyphen spaced or dropped at a line break, read
@@ -176,6 +182,7 @@ _SUBSTITUTIONS: tuple[Callable[[str], str], ...] = (
     _expand_ellipsis,
     _spell_radials,
     _join_navaid_slash,
+    _space_navaid_types,
     _space_headings,
     _drop_heading_decimals,
     _hyphenate_climb_in_hold,

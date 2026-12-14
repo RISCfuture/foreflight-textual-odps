@@ -23,6 +23,7 @@ class TestNormalize:
             ("HOM VOR/DME R·210", "HOM VOR/DME R-210"),
             ("cross CVO VOR/ DME at", "cross CVO VOR/DME at"),
             ("ADK NDB/ DME", "ADK NDB/DME"),
+            ("direct MPVVOR/DME before", "direct MPV VOR/DME before"),
             ("continue climb-in hold (hold S,", "continue climb-in-hold (hold S,"),
             ("Climb-in- hold to", "Climb-in-hold to"),
             ("climb in- holding pattern", "climb-in-holding pattern"),
