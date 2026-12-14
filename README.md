@@ -320,7 +320,7 @@ used whenever the text does not otherwise constrain the geometry:
 | Turn start | 400 ft above the DER (departure end of runway) |
 | Sea lane | A runway between NASR's ends for the water runway (`14W`/`32W`) |
 | Helipad departure | From the pad's NASR position and elevation, on the first leg's heading or straight to its fix: no DER crossing height or turn start. A first leg that turns, or that has no heading or fix, is not drawn |
-| Climb gradient for altitude legs | Published minimum up to the altitude it is published to, 200 ft/NM above it or when none is published |
+| Climb gradient for altitude legs | Published minimum up to the altitude it is published to, 200 ft/NM above it or when none is published. The minimum is the lowest that standard takeoff minimums require of any aircraft ("Cat A/B std with …, Cat C/D std with …"); with no standard minimum, the lowest that a ceiling and visibility require ("1500-3 with a min. climb of 310 ft/NM to 4000 or 2500-3 for VCOA"). One given only for a visual climb, or alongside plain standard minimums, is not used |
 | Track printed instead of a heading ("track hdg 160°", "depart on a track of 050") | Flown as the heading: the planview draws no wind drift |
 | Climb naming no heading or route ("climb to 1200 before turning left") | Straight out along the runway's course while every earlier leg has held it; refused anywhere else |
 | Direct to a fix on the runway's course | Straight on from the turn start, with no turn, when the route so far runs within 0.01 NM of the line from the DER to the fix |

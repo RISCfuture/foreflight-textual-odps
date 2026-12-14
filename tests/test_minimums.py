@@ -10,7 +10,13 @@ def test_parses_takeoff_minimum_climb_gradients():
         "352 ft per NM until passing 9100.\nRwy22, std. with a min. climb of 250 ft "
         "per NM.\nRwy 31, std with a min. climb of 285 ft per NM to 3000.\nSea Lane "
         "14, std. with a min. climb of 849 ft per NM to 2200 or 3900-3 for VCOA.\nRwy "
-        "6 and Helipads C, H1, std. with a min. climb of 400 ft per NM to 1000."
+        "6 and Helipads C, H1, std. with a min. climb of 400 ft per NM to 1000.\nRwy "
+        "2, 300-1 or std with a min. climb of 290 ft/NM to 2600.\nRwy 20, 1500-3 "
+        "with a min. climb of 310 ft per NM to 4000, or 2500-3 for VCOA.\nRwy 9, "
+        "Cat A/B std with a min. climb of 330 ft per NM to 5000, Cat C/D std with a "
+        "min. climb of 300 ft per NM to 5000.\nRwy 27, 400-1 or std, or 1300-2 with "
+        "a min. climb of 260 ft per NM to 1700.\nRwy 18, std. or 2000-3 with a min. "
+        "climb of 330 ft per NM to 6000 for climb in visual conditions."
     )
 
     assert parse_takeoff_minimums(text) == {
@@ -22,6 +28,9 @@ def test_parses_takeoff_minimum_climb_gradients():
         "14W": ClimbGradient(849.0, 2200),
         "HELIPAD C": ClimbGradient(400.0, 1000),
         "HELIPAD H1": ClimbGradient(400.0, 1000),
+        "2": ClimbGradient(290.0, 2600),
+        "20": ClimbGradient(310.0, 4000),
+        "9": ClimbGradient(300.0, 5000),
     }
 
 

@@ -25,9 +25,17 @@ _TAKEOFF_MINIMUMS_ENTRY = re.compile(
     rf"\s*,(?P<body>.*?)(?={_ENTRY_START}|$)",
     re.MULTILINE,
 )
-_STANDARD_MIN_CLIMB = re.compile(
-    r"\bstd\.? with a min\. climb of (\d+) ft per NM(?: (?:to|until passing) (\d+)\b)?"
+# A published climb gradient: "min. climb of 320 ft per NM to 9100", "min.
+# climb gradient 300 ft/NM", "min climb rate of 285 ftper NM until passing
+# 3000".
+_MIN_CLIMB = re.compile(
+    r"\bmin(?:\.|imum)? climb (?:gradient (?:of )?|rate of |of )(\d+) ?ft ?(?:per |/)NM"
+    r"(?: (?:to|until passing) (\d+)\b)?"
 )
+# Where an entry's alternative minimums part: "300-1 or std with ...",
+# "... to 1700; or, 1300-2½ for climb in visual conditions".
+_ALTERNATIVE = re.compile(r"[,;]? \bor\b,? ")
+_STANDARD = re.compile(r"\s*(?:Cat [A-D][A-D/, ]* )?std\b", re.IGNORECASE)
 _RUNWAY_ID = re.compile(r"(\d{1,2})([LRC]?)((?:/[LRC])*)")
 _SPEED = re.compile(r"\b\d{2,3} ?(?:K|KIAS|KTS?|knots)\b", re.IGNORECASE)
 _VISUAL_CLIMB_MINIMUM = re.compile(
@@ -45,16 +53,43 @@ class ClimbGradient:
 
 
 def parse_takeoff_minimums(text: str) -> dict[str, ClimbGradient]:
-    """Each runway's published minimum climb gradient with standard minimums,
-    e.g. ``{"15": ClimbGradient(320.0, 9100)}``; runways without one are
-    skipped. Sea lanes and helipads go by the names the procedure grammar
-    gives them (``14W``, ``HELIPAD H1``)."""
+    """Each runway's published minimum climb gradient, e.g. ``{"15":
+    ClimbGradient(320.0, 9100)}``; runways without one are skipped. Sea lanes
+    and helipads go by the names the procedure grammar gives them (``14W``,
+    ``HELIPAD H1``)."""
     return {
-        runway: ClimbGradient(float(climb[1]), int(climb[2]) if climb[2] else None)
+        runway: climb
         for entry in _TAKEOFF_MINIMUMS_ENTRY.finditer(text)
-        if (climb := _STANDARD_MIN_CLIMB.search(entry["body"]))
+        if (climb := _route_gradient(entry["body"]))
         for runway in _entry_ids(entry)
     }
+
+
+def _route_gradient(body: str) -> ClimbGradient | None:
+    """The least gradient an aircraft flying the route may climb at under
+    `body`'s minimums: the lowest one standard minimums require ("300-1 or std
+    with a min. climb of 352 ft per NM", "Cat A/B std with … , Cat C/D std
+    with …"), else, when no standard minimum is given, the lowest one a
+    ceiling and visibility require ("1500-3 with a min. climb of 300 ft/NM to
+    4000 or 2500-3 for VCOA"). ``None`` when standard minimums need none, or
+    when only a visual climb sets one."""
+    standard: list[ClimbGradient | None] = []
+    other: list[ClimbGradient] = []
+    for alternative in _ALTERNATIVE.split(body):
+        if _VISUAL_CLIMB_MINIMUM.search(alternative):
+            continue
+        gradients = [_gradient(climb) for climb in _MIN_CLIMB.finditer(alternative)]
+        if _STANDARD.match(alternative):
+            standard.extend(gradients or [None])
+        else:
+            other.extend(gradients)
+    if None in standard:
+        return None
+    return min(standard or other, key=lambda climb: climb.ft_per_nm, default=None)
+
+
+def _gradient(climb: re.Match[str]) -> ClimbGradient:
+    return ClimbGradient(float(climb[1]), int(climb[2]) if climb[2] else None)
 
 
 def speed_limits_for(text: str, runways: tuple[str, ...]) -> list[str]:
