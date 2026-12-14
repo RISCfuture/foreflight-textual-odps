@@ -998,13 +998,16 @@ def _ccw(start, end):
             "Rwy 14, diverse departure authorized 135° to 310° CW, requires climb "
             "gradient 254 to 800.\n"
             "Rwy 11, diverse departures authorized 131° CW 184°. Std with a min. "
-            "climb of 223 ft per NM to 500.",
+            "climb of 223 ft per NM to 500.\n"
+            "Rwy 6, DER climb on a heading of 340° CW 235° with a std. climb gradient "
+            "of 200 ft/NM.",
             [
                 RunwayGroup(("2",), (HeadingRange((_cw(26, 206),)),)),
                 RunwayGroup(("14",), (HeadingRange((_cw(135, 310),)),)),
                 RunwayGroup(("11",), (HeadingRange((_cw(131, 184),)),)),
+                RunwayGroup(("6",), (HeadingRange((_cw(340, 235),)),)),
             ],
-            id="diverse departure with a climb gradient",
+            id="diverse departure or heading range with a climb gradient",
         ),
         pytest.param(
             "Rwy 20L, climb heading 196° to 1100, then climb on a heading between "
@@ -1113,6 +1116,50 @@ def _ccw(start, end):
                 RunwayGroup(("34",), (MinimumClimb(240, to(3200)),)),
             ],
             id="minimum climb for all other courses after two ranges",
+        ),
+        pytest.param(
+            "Rwy 6, climbing left turn to a heading between 244° CW to 286° from DER "
+            "to 3800 before proceeding on course, or min climb of 320 ft per NM to "
+            "2500 for a heading between 287° CW to 243°.",
+            [
+                RunwayGroup(
+                    ("6",),
+                    (
+                        ClimbingTurn(
+                            Turn.LEFT, HeadingRange((_cw(244, 286),), to(3800))
+                        ),
+                        ProceedOnCourse(),
+                    ),
+                ),
+                RunwayGroup(("6",), (MinimumClimb(320, to(2500)),)),
+            ],
+            id="turn to a heading between",
+        ),
+        pytest.param(
+            "Rwy 24, climb on a heading between 110° CW to 314° from DER to 3700 "
+            "before proceeding on course, or min climb of 240 ft per NM to 2300 for a "
+            "heading between 315° CW to 063°, and min climb of 240 ft per NM to 2300 "
+            "for a heading between 064° CW to 109°.",
+            [
+                RunwayGroup(
+                    ("24",),
+                    (HeadingRange((_cw(110, 314),), to(3700)), ProceedOnCourse()),
+                ),
+                RunwayGroup(("24",), (MinimumClimb(240, to(2300)),)),
+            ],
+            id="minimum climb named in two clauses that together leave out the rest",
+        ),
+        pytest.param(
+            "Rwy 4, diverse departures authorized 045° CW 224°. Right turn to "
+            "departure heading only.",
+            [RunwayGroup(("4",), (HeadingRange((_cw(45, 224),)),))],
+            id="right turn only, every heading right of the runway",
+        ),
+        pytest.param(
+            "Rwy 32, climb on heading between 141° CW to 300°. Left turn to departure "
+            "heading only.",
+            [RunwayGroup(("32",), (HeadingRange((_cw(141, 300),)),))],
+            id="left turn only, every heading left of the runway",
         ),
     ],
 )
@@ -1843,6 +1890,22 @@ def test_minimum_climb_names_only_the_headings_the_range_leaves_out(headings):
     assert signature_of(text) == "minimum climb headings not left out by the range"
 
 
+def test_turn_restriction_contradicting_the_heading_range_is_refused():
+    text = "Rwy 4, diverse departures authorized 045° CW 224°. Left turn to departure heading only."
+
+    assert signature_of(text) == "turn restriction beside a heading range"
+
+
+def test_minimum_climbs_that_differ_by_heading_are_refused():
+    text = (
+        "Rwy 24, climb on a heading between 110° CW to 314° from DER, or min climb of "
+        "240 ft per NM to 2300 for a heading between 315° CW to 063°, and min climb of "
+        "300 ft per NM to 2300 for a heading between 064° CW to 109°."
+    )
+
+    assert signature_of(text) == "minimum climbs that differ by heading"
+
+
 def test_heading_range_group_need_not_continue_to_the_shared_tail():
     text = (
         "Rwy 7, climb on a heading between 315° CW to 218° from DER. All other "
@@ -2022,6 +2085,13 @@ EAA_MINIMUMS = (
             [("13",), ("31",)],
             [_vcoa(("13", "31"), 3300)],
             id='after routes ending "or..."',
+        ),
+        pytest.param(
+            DDH_OR_VISUAL_CLIMB.replace("...for climb", "Rwys 13, 31,...for climb"),
+            None,
+            [("13",), ("31",)],
+            [_vcoa(("13", "31"), 3300)],
+            id='after routes ending "or...", under a header naming them',
         ),
         pytest.param(
             EAA_VISUAL_CLIMB,

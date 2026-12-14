@@ -79,6 +79,9 @@ _LEG_SEPARATORS = frozenset({",", ";"})
 _SEQUENCE_WORDS = frozenset({"then", "thence", "..."})
 # What may follow a runway header printed without its comma.
 HEADER_LEG_WORDS = frozenset({"climb", "climbing"})
+_HEADING_WORDS = frozenset({"heading", "hdg"})
+# What follows "with a" in a climb gradient.
+_GRADIENT_KINDS = frozenset({"min", "std"})
 # What leads a leg printed without "climb": "then on SLI VORTAC R-210".
 _ROUTE_PREPOSITIONS = frozenset({"on", "via"})
 _INTERCEPT_WORDS = frozenset({"intercept", "join"})
@@ -170,6 +173,7 @@ class LegParser(TokenStream):
                 (legs and self._peek_vcoa_alternative())
                 or self._peek_range_alternative(legs)
                 or self._accept(".")
+                or self._accept_semicolon_before_header()
                 or self._ends_on_course_unpunctuated(legs)
                 or (legs and self._peek(*RADAR_REQUIRED, "."))
             ):
@@ -254,6 +258,17 @@ class LegParser(TokenStream):
         return ends_on_course(legs) and (
             self._at_end() or self._peek_runway_header_line()
         )
+
+    def _accept_semicolon_before_header(self) -> bool:
+        """A semicolon that ends a runway's text where the next line opens
+        another runway's: "Rwy 2, climbing left turn;⏎Rwy 12, ..."."""
+        if not self._peek(";"):
+            return False
+        self._index += 1
+        if self._peek_runway_header_line():
+            return True
+        self._index -= 1
+        return False
 
     def _peek_runway_header_line(self) -> bool:
         token, runway = self._token(), self._token(1)
@@ -391,7 +406,11 @@ class LegParser(TokenStream):
     def _leg(self) -> Leg:
         """leg := climbing-heading | fly-heading | climbing-turn | climb
         | continue-climb | proceed | direct | bare-turn | cross-at | if-required
-        | on-route | intercept | airway-legs
+        | on-route | intercept | airway-legs | track | der-climb
+
+        track := ["depart on a"] track-heading: a course flown as a heading.
+
+        der-climb := "DER" climb
 
         climbing-heading := "climbing" ["on"] (heading-range | heading-leg), a
         climb on a heading with no turn: "climbing on heading 175° to 4200".
@@ -407,6 +426,12 @@ class LegParser(TokenStream):
         if self._peek("fly") and self._peek_heading(1):
             self._expect("fly")
             return self._heading_leg()
+        if self._peek_track(0) or self._peek_depart_on_track():
+            self._accept("depart", "on", "a")
+            return self._heading_leg()
+        if self._peek("der", "climb"):
+            self._expect("der")
+            return self._climb()
         if self._peek("climbing"):
             return self._climbing_turn()
         if self._peek("climb"):
@@ -432,6 +457,9 @@ class LegParser(TokenStream):
         if self._peek_airway_leg():
             return self._airway_legs()
         raise self._unmatched()
+
+    def _peek_depart_on_track(self) -> bool:
+        return self._peek("depart", "on", "a") and self._peek_track(3)
 
     def _peek_climbing_heading(self) -> bool:
         offset = 2 if self._peek("climbing", "on") else 1
@@ -1058,6 +1086,8 @@ class LegParser(TokenStream):
 
     def _accept_to_heading(self) -> bool:
         """``climbing right turn to heading 200°``: the heading turned to."""
+        if self._peek("to", "a") and self._peek_heading(2):
+            return self._peek("between", offset=3) and self._accept("to")
         if not (self._peek("to") and self._peek_heading(1)):
             return False
         self._expect("to")
@@ -1149,21 +1179,53 @@ class LegParser(TokenStream):
         self._accept("straight", "ahead")
         return StraightAhead(self._to_altitude())
 
-    def _continue_climb(self) -> Direct | ClimbInHold | ProceedOnCourse:
-        """continue-climb := continue-climb-words (direct
-        | "on course" [climb-altitude] | climb-in-hold-rest)
+    def _continue_climb(
+        self,
+    ) -> (
+        Direct
+        | ClimbInHold
+        | ClimbHeading
+        | HeadingAndRadial
+        | Radial
+        | ProceedOnCourse
+    ):
+        """continue-climb := continue-climb-words (direct | continue-on-course
+        | on-heading | climb-in-hold-rest)
 
-        e.g. "Continue climb to 13000 in RLG holding pattern (...)", or
-        "continue climb on course to MEA or assigned altitude", which
-        leaves the procedure as "proceed on course" does.
+        on-heading := ("on" | "via") heading-leg: "continue climbing on
+        heading 155 and EED VORTAC R-335 to EED VORTAC".
+
+        e.g. "Continue climb to 13000 in RLG holding pattern (...)".
         """
         self._expect_continue_climb()
         if self._peek("direct"):
             return self._direct()
+        if self._accept_continue_on_course():
+            return ProceedOnCourse()
+        if self._peek_any_of(_ROUTE_PREPOSITIONS) and self._peek_heading(1):
+            return self._on_route()
+        return self._climb_in_hold_rest()
+
+    def _accept_continue_on_course(self) -> bool:
+        """continue-on-course := "on course" [climb-altitude]
+        | climb-altitude ending "of intended route", the climb on the route
+        leaving the procedure, as "proceed on course" does: "continue climb
+        on course to MEA or assigned altitude", "continue climb to MEA of
+        intended route"."""
         if self._accept("on", "course"):
             self._accept_climb_altitude()
-            return ProceedOnCourse()
-        return self._climb_in_hold_rest()
+            return True
+        start = self._index
+        self._accept_climb_altitude()
+        if self._follows("of", "intended", "route") and not self._peek("in"):
+            return True
+        self._index = start
+        return False
+
+    def _follows(self, *words: str) -> bool:
+        """Whether the words just read are `words`."""
+        read = self._tokens[max(self._index - len(words), 0) : self._index]
+        return tuple(token.lower for token in read) == words
 
     def _continue_climb_in_hold(self) -> ClimbInHold:
         """continue-climb-in-hold := continue-climb-words climb-in-hold-rest"""
@@ -1229,11 +1291,21 @@ class LegParser(TokenStream):
     # --- Headings and radials ----------------------------------------------
 
     def _peek_heading(self, offset: int = 0) -> bool:
-        return self._peek("heading", offset=offset) or self._peek("hdg", offset=offset)
+        return self._peek_any_of(_HEADING_WORDS, offset) or self._peek_track(offset)
+
+    def _peek_track(self, offset: int) -> bool:
+        """``track hdg 160°`` or ``track of 050``: a track is flown as the
+        heading of that number, since the planview draws no wind."""
+        return self._peek("track", offset=offset) and (
+            self._peek_any_of(_HEADING_WORDS | {"of"}, offset + 1)
+        )
 
     def _heading(self) -> int:
-        """heading := ("heading" | "hdg") ["of"] nnn ["°"]"""
-        if not self._accept_any("heading", "hdg"):
+        """heading := ("heading" | "hdg" | "track" ["heading" | "hdg"]) ["of"]
+        nnn ["°"]"""
+        if self._accept("track"):
+            self._accept_any(*_HEADING_WORDS)
+        elif not self._accept_any(*_HEADING_WORDS):
             raise self._unmatched()
         self._accept("of")
         heading = self._integer()
@@ -1244,6 +1316,7 @@ class LegParser(TokenStream):
         offset = 1 if self._peek("a") else 0
         if not self._peek_heading(offset):
             return False
+        offset += 1 if self._peek("of", offset=offset + 1) else 0
         if self._peek("between", offset=offset + 1):
             return True
         number = offset + 1
@@ -1252,13 +1325,14 @@ class LegParser(TokenStream):
 
     def _heading_range(self) -> HeadingRange:
         """heading-range := ["a"] ("heading" | "hdg") ["between"] sector
-        ("or" ["between"] sector)* ["from" "DER"] [until]
+        ("or" ["between"] sector)* ["from" "DER"] [until | climb-gradient]
 
         "Between" may be left out ("climb on a heading 316° CW 052° from DER"):
         the sector's CW or CCW still makes it a range.
         """
         self._accept("a")
         self._expect_any("heading", "hdg")
+        self._accept("of")
         self._accept("between")
         sectors = [self._sector()]
         while self._peek("or") and (
@@ -1268,7 +1342,59 @@ class LegParser(TokenStream):
             self._accept("between")
             sectors.append(self._sector())
         self._accept("from", "der")
-        return HeadingRange(tuple(sectors), self._until())
+        until = self._until()
+        if until is None:
+            self._accept_climb_gradient()
+        return HeadingRange(tuple(sectors), until)
+
+    def _peek_climb_gradient(self) -> bool:
+        offset = int(self._peek(","))
+        return (
+            self._peek("with", "a", offset=offset)
+            and self._peek_any_of(_GRADIENT_KINDS, offset + 2)
+        ) or self._peek("requires", "climb", "gradient", offset=offset)
+
+    def _accept_climb_gradient(self) -> None:
+        """climb-gradient := [","] (with-gradient | "requires climb gradient"
+        nnn ["ft" ("/" | "per") "NM"] "to" nnnn)
+
+        The climb gradient to hold on a heading range or diverse sector,
+        which bends nothing drawn: "with a min. climb of 302 ft/NM to 600",
+        "with a std. climb gradient of 200 ft/NM", "requires climb gradient
+        254 to 800". Reads nothing when none follows.
+        """
+        if not self._peek_climb_gradient():
+            return
+        self._accept(",")
+        if not self._accept("requires", "climb", "gradient"):
+            self._with_gradient()
+            return
+        self._integer()
+        if self._peek("ft"):
+            self._per_nm()
+        self._expect("to")
+        self._integer()
+
+    def _with_gradient(self) -> None:
+        """with-gradient := "with a" ("min." | "std" ["."]) "climb"
+        ["gradient"] "of" nnn "ft" ("/" | "per") "NM" ["to" nnnn]"""
+        self._expect("with", "a")
+        if not self._accept("std"):
+            self._expect("min")
+        self._accept(".")
+        self._expect("climb")
+        self._accept("gradient")
+        self._expect("of")
+        self._integer()
+        self._per_nm()
+        if self._peek("to") and self._peek_integer(1):
+            self._to_altitude()
+
+    def _per_nm(self) -> None:
+        """per-nm := "ft" ("/" | "per") "NM", the unit of a climb gradient."""
+        self._expect("ft")
+        self._expect_any("/", "per")
+        self._expect("nm")
 
     def _sector(self) -> HeadingSector:
         """sector := nnn ["°"] ("CW" | "clockwise" | "CCW" | "counter clockwise")
@@ -1292,37 +1418,48 @@ class LegParser(TokenStream):
         return any(self._peek(*words) for words in MINIMUM_CLIMB)
 
     def _minimum_climb(self, ranges: tuple[HeadingSector, ...]) -> MinimumClimb:
-        """minimum-climb := ("min" ["."] | "minimum") "climb of" nnn "ft"
-        ("per" | "/") "NM" to-altitude "for" other-headings "."
+        """minimum-climb := climb-for-headings (["," ] "and" climb-for-headings)* "."
+
+        climb-for-headings := ("min" ["."] | "minimum") "climb of" nnn "ft"
+        ("per" | "/") "NM" to-altitude "for" other-headings
 
         `ranges` are the sectors of the heading ranges it is the alternative to.
+        Several clauses are one climb when they name the same climb and the
+        headings they name together are exactly those `ranges` leave out.
         """
+        start = self._index
+        climb, named = self._climb_for_headings()
+        while self._accept(",", "and") or self._accept("and"):
+            another, headings = self._climb_for_headings()
+            if another != climb:
+                raise self._error("minimum climbs that differ by heading")
+            named = (*named, *headings)
+        if named and _headings(*named) != _ALL_HEADINGS - _headings(*ranges):
+            self._index = start
+            raise self._error("minimum climb headings not left out by the range")
+        self._expect(".")
+        return climb
+
+    def _climb_for_headings(self) -> tuple[MinimumClimb, tuple[HeadingSector, ...]]:
         if not self._accept("minimum"):
             self._expect("min")
             self._accept(".")
         self._expect("climb", "of")
         ft_per_nm = self._integer()
-        self._expect("ft")
-        self._expect_any("per", "/")
-        self._expect("nm")
+        self._per_nm()
         until = self._to_altitude()
         self._expect("for")
-        self._other_headings(ranges)
-        self._expect(".")
-        return MinimumClimb(ft_per_nm, until)
+        return MinimumClimb(ft_per_nm, until), self._other_headings()
 
-    def _other_headings(self, ranges: tuple[HeadingSector, ...]) -> None:
+    def _other_headings(self) -> tuple[HeadingSector, ...]:
         """other-headings := "all other" ("courses" | "headings") | named-headings
 
-        Named headings must be exactly those `ranges` leave out.
+        The sectors named, none for "all other".
         """
         if self._accept("all", "other"):
             self._expect_any("courses", "headings")
-            return
-        start = self._index
-        if _headings(self._named_headings()) != _ALL_HEADINGS - _headings(*ranges):
-            self._index = start
-            raise self._error("minimum climb headings not left out by the range")
+            return ()
+        return (self._named_headings(),)
 
     def _named_headings(self) -> HeadingSector:
         """named-headings := "headings" ("from" sector | nnn ["°"] "through"

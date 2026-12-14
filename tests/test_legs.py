@@ -2,7 +2,12 @@
 
 import pytest
 
-from odp_kml.grammar import ParseError, parse_departure_procedure, parse_procedure
+from odp_kml.grammar import (
+    ParseError,
+    parse_departure_procedure,
+    parse_procedure,
+    parse_vcoa,
+)
 from odp_kml.normalize import normalize
 from odp_kml.procedure import (
     Altitude,
@@ -1035,6 +1040,27 @@ def test_visual_climb_crossing_a_navaid_reads_on_past_the_crossing():
     ("text", "legs"),
     [
         pytest.param(
+            "Rwy 5, depart on a track of 050 to 2700 before turning on course.",
+            (ClimbHeading(50, to(2700)), ProceedOnCourse()),
+            id="depart on a track",
+        ),
+        pytest.param(
+            "Rwy 16, track hdg 160° to 4000 before proceeding on course.",
+            (ClimbHeading(160, to(4000)), ProceedOnCourse()),
+            id="track hdg",
+        ),
+    ],
+)
+def test_track_is_flown_as_a_heading(text, legs):
+    (group,) = legs_of(text)
+
+    assert group.legs == legs
+
+
+@pytest.mark.parametrize(
+    ("text", "legs"),
+    [
+        pytest.param(
             "Rwy 23, climb to 2000 or above before turning east.",
             (
                 StraightAhead(
@@ -1048,6 +1074,11 @@ def test_visual_climb_crossing_a_navaid_reads_on_past_the_crossing():
             "Rwy 24, climb to 600 continue climb on course.",
             (StraightAhead(to(600)), ProceedOnCourse()),
             id="continue climb on course after an altitude",
+        ),
+        pytest.param(
+            "Rwy 35, climb direct DVC VORTAC, continue climb to MEA of intended route.",
+            (Direct(NavaidRef("DVC", NavaidType.VORTAC)), ProceedOnCourse()),
+            id="continue climb to the altitude of the intended route",
         ),
         pytest.param(
             "Rwy 26, climbing left turn direct BLH VORTAC, MCA 2000.",
@@ -1096,3 +1127,22 @@ def test_altitude_and_climb_wordings(text, legs):
     (group,) = legs_of(text)
 
     assert group.legs == legs
+
+
+def test_visual_climb_continues_climbing_on_a_heading_and_radial():
+    (vcoa,) = parse_vcoa(
+        normalize(
+            "Rwy 16, obtain ATC approval for VCOA when requesting IFR clearance. "
+            "Climb in visual conditions to cross Laughlin/Bullhead Intl airport at "
+            "or above 2300, then continue climbing on heading 155 and EED VORTAC "
+            "R-335 to EED VORTAC."
+        )
+    )
+
+    assert vcoa.then[0] == HeadingAndRadial(
+        155,
+        NavaidRef("EED", NavaidType.VORTAC),
+        335,
+        outbound=False,
+        until=AtFix(NavaidRef("EED", NavaidType.VORTAC)),
+    )

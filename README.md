@@ -98,7 +98,9 @@ with certainty:
   direction. A route that ends "then on assigned route", "then on assigned
   heading", "for assigned route" or "then as filed" is drawn the same way
   as a bare "proceed on course": ATC takes the aircraft from there, so the
-  route draws as far as it is published and ends in the stub.
+  route draws as far as it is published and ends in the stub. A route
+  ending "continue climb to MEA of intended route", the route leaving the
+  procedure, is drawn the same way.
 - Departures from a sea lane ("Sea Lane 14, climb on heading 140° ..."),
   drawn as from a runway between NASR's ends for the water runway (`14W`,
   `32W`); "Rwy 6" at a seaplane base with no runway 6 but sea lane 6 names
@@ -151,10 +153,17 @@ with certainty:
   A diverse departure limited to a sector ("diverse departures authorized
   300° to 120° CW") is drawn the same way; a climb gradient printed with
   it ("..., w/min climb of 302 ft/NM to 600", "..., requires climb
-  gradient 254 to 800", or a "Std w/min climb ..." sentence after it)
-  changes nothing drawn. A minimum climb gradient given for the other
-  headings instead ("or min. climb of 415 ft per NM to 1600 for headings
-  101° through 314°") names no route, so only the fan is drawn.
+  gradient 254 to 800", "... with a std. climb gradient of 200 ft/NM", or
+  a "Std w/min climb ..." sentence after it) changes nothing drawn. A
+  minimum climb gradient given for the other headings instead ("or min.
+  climb of 415 ft per NM to 1600 for headings 101° through 314°") names no
+  route, so only the fan is drawn; so does one named in several clauses
+  that together leave out exactly those headings ("... for a heading
+  between 315° CW to 063°, and min climb of 240 ft per NM to 2300 for a
+  heading between 064° CW to 109°"). A restriction to turning one way
+  ("Right turn to departure heading only") is read only when every
+  heading of the range lies on that side of the runway's heading, and
+  changes nothing drawn.
 - A branch at the fix a route has just reached, by the course departing
   it ("aircraft departing MZB VORTAC R-180 CW R-360 climb on course. All
   others climb in MZB VORTAC holding pattern ..."), as a fan from that
@@ -177,7 +186,9 @@ with certainty:
   written into the departure procedure itself ("..., or for climb in
   visual conditions: cross ...").
   A visual climb on a line of its own ("...for climb in visual
-  conditions: cross ...") is for the runways whose routes end "or..."
+  conditions: cross ...", which may open with a runway header naming
+  exactly those runways: "Rwys 13, 31,...for climb in visual conditions:
+  cross ...") is for the runways whose routes end "or..."
   above it, or, when none does, for the runways the takeoff minimums
   give a visual-climb minimum ("Rwy 31, ... or 2000-2½ for climb in
   visual conditions"). One after the shared tail ("... before proceeding
@@ -306,6 +317,7 @@ used whenever the text does not otherwise constrain the geometry:
 | Sea lane | A runway between NASR's ends for the water runway (`14W`/`32W`) |
 | Helipad departure | From the pad's NASR position and elevation, on the first leg's heading or straight to its fix: no DER crossing height or turn start. A first leg that turns, or that has no heading or fix, is not drawn |
 | Climb gradient for altitude legs | Published minimum up to the altitude it is published to, 200 ft/NM above it or when none is published |
+| Track printed instead of a heading ("track hdg 160°", "depart on a track of 050") | Flown as the heading: the planview draws no wind drift |
 | Climb naming no heading or route ("climb to 1200 before turning left") | Straight out along the runway's course while every earlier leg has held it; refused anywhere else |
 | Direct to a fix on the runway's course | Straight on from the turn start, with no turn, when the route so far runs within 0.01 NM of the line from the DER to the fix |
 | Altitude on a radial the climb reaches beyond the next fix along it | Reached at that fix, where the route holds or goes on along the radial |

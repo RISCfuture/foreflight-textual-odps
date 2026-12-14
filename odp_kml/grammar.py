@@ -52,6 +52,7 @@ from .procedure import (
     RunwayHeading,
     SpeedRestriction,
     Thence,
+    Turn,
     VcoaGroup,
 )
 from .sections import Sections
@@ -417,6 +418,9 @@ def _navaid_refs(node) -> Iterator[NavaidRef]:
 
 _RUNWAY = re.compile(r"\d{1,2}[LRC]?")
 _RUNWAY_SIDES = ("L", "R", "C")
+_RUNWAY_NUMBER = re.compile(r"\d{1,2}")
+_RUNWAY_ROUNDING = 10
+_TURN_SIDES = {"left": Turn.LEFT, "right": Turn.RIGHT}
 # Runway numbers of a runway's two ends differ by 18 (180°).
 _RECIPROCAL_OFFSET = 18
 _DP_NAME_WORD = re.compile(r"[A-Z][A-Z0-9]*")
@@ -899,12 +903,14 @@ class _Parser(LegParser):
             self._unrouted.update(runways)
             return [RunwayGroup(runways, ())]
         if (diverse_range := self._diverse_range()) is not None:
+            self._turn_only(runways, (diverse_range,))
             return [RunwayGroup(runways, (diverse_range,))]
         if self._peek_graphic_departure():
             return [RunwayGroup(runways, (self._graphic_departure(),))]
         if self._vcoa_only(runways):
             return []
         groups = [RunwayGroup(runways, self._first_legs(runways))]
+        self._turn_only(runways, groups[0].legs)
         while _has_heading_range(groups[-1]) and self._range_alternative():
             groups.append(RunwayGroup(runways, self._alternative_legs(groups)))
         while ends_on_course(groups[-1].legs) and (
@@ -913,6 +919,28 @@ class _Parser(LegParser):
             groups.append(RunwayGroup(runways, alternative))
         self._vcoa_alternative(runways)
         return groups
+
+    def _turn_only(self, runways: tuple[str, ...], legs: tuple[Leg, ...]) -> None:
+        """turn-only := ["."] ("left" | "right") "turn to departure heading only" "."
+
+        A heading range flown by turning one way only. It bends nothing drawn
+        when every sector lies on that side of each runway's heading, as
+        printed; otherwise the sentence says something the range does not,
+        and is refused, as it is beside a route with no heading range.
+        """
+        start = self._index
+        self._accept(".")
+        if not self._peek_any_of(frozenset(_TURN_SIDES)) or not self._peek(
+            "turn", "to", "departure", "heading", "only", ".", offset=1
+        ):
+            self._index = start
+            return
+        turn = _TURN_SIDES[self._next().lower]
+        self._expect("turn", "to", "departure", "heading", "only", ".")
+        sectors = _range_sectors([RunwayGroup(runways, legs)])
+        if not (sectors and _turned_one_way(sectors, runways, turn)):
+            self._index = start
+            raise self._error("turn restriction beside a heading range")
 
     def _turn_alternative(self, groups: list[RunwayGroup]) -> tuple[Leg, ...] | None:
         """turn-alternative := "." legs, on the runway header's line
@@ -1137,10 +1165,25 @@ class _Parser(LegParser):
         )
 
     def _peek_shared_visual_climb(self) -> bool:
-        return self._peek("...", *VISUAL_CLIMB)
+        return self._peek("...", *VISUAL_CLIMB) or self._peek_named_visual_climb()
+
+    def _peek_named_visual_climb(self) -> bool:
+        """``Rwys 13, 31,...for climb in visual conditions``"""
+        start = self._index
+        try:
+            self._runway_header()
+            return self._peek("...", *VISUAL_CLIMB)
+        except ParseError:
+            return False
+        finally:
+            self._index = start
 
     def _shared_visual_climb(self) -> None:
-        """shared-visual-climb := "..." inline-vcoa, on a line of its own
+        """shared-visual-climb := [runway-header] "..." inline-vcoa, on a line
+        of its own
+
+        A runway header names the runways of the routes that ended "or...",
+        exactly: "Rwys 13, 31,...for climb in visual conditions: cross ...".
 
         The visual climb the runways whose routes ended "or..." may fly
         instead ("Rwy 13, ... before proceeding on course or...⏎Rwy 31, ...
@@ -1154,6 +1197,10 @@ class _Parser(LegParser):
         runways = self._awaiting_visual_climb or self._visual_climb_runways
         if not runways or (self._index > 0 and not self._starts_line()):
             raise self._error("visual climb without a runway")
+        if not self._peek("..."):
+            named = self._runway_header()
+            if set(named) != set(runways):
+                raise self._error("visual climb for other runways than its routes")
         if any(set(runways) & set(group.runways) for group in self._inline_vcoa):
             raise self._error("second visual climb for a runway")
         self._expect("...")
@@ -1425,8 +1472,7 @@ class _Parser(LegParser):
         """minimums-only := (standard-climb ["or" minimums]
                             | minimums "or" standard-climb) "." [later-takeoff]
 
-        standard-climb := "std with a min." "climb" ["gradient"] "of" nnn "ft"
-                          ("/" | "per") "NM" "to" nnnn
+        standard-climb := "std" with-gradient
 
         A runway whose procedure is only its takeoff minimums ("Rwy 14, std
         with a min. climb gradient of 280 ft/NM to 3800.") departs on any
@@ -1453,17 +1499,7 @@ class _Parser(LegParser):
 
     def _standard_climb(self) -> None:
         self._expect("std")
-        self._minimum_climb_gradient()
-
-    def _minimum_climb_gradient(self) -> None:
-        self._expect("with", "a", "min", ".", "climb")
-        self._accept("gradient")
-        self._expect("of")
-        self._integer()
-        self._expect("ft")
-        self._expect_any("/", "per")
-        self._expect("nm", "to")
-        self._integer()
+        self._with_gradient()
 
     def _minimums(self) -> None:
         """minimums := nnn "-" n [n "/" n], a ceiling and visibility such as
@@ -1542,13 +1578,8 @@ class _Parser(LegParser):
 
     def _diverse_range(self) -> HeadingRange | None:
         """diverse-range := "diverse" departure-word ["authorized"] ["only"]
-        ["from" | "between"] diverse-sector [["," ] sector-gradient] "."
+        ["from" | "between"] diverse-sector [climb-gradient] "."
         [standard-climb "."]
-
-        sector-gradient := "with a min." "climb" ["gradient"] "of" nnn "ft"
-                           ("/" | "per") "NM" "to" nnnn
-                         | "requires climb gradient" nnn ["ft" ("/" | "per")
-                           "NM"] "to" nnnn
 
         The headings a diverse departure may turn to ("diverse departures
         authorized 300° to 120° CW"), flown as a heading range. ``None`` when
@@ -1565,26 +1596,12 @@ class _Parser(LegParser):
             self._index = start
             return None
         sector = self._diverse_sector()
-        self._sector_gradient()
+        self._accept_climb_gradient()
         self._expect(".")
         if self._peek("std", "with"):
             self._standard_climb()
             self._expect(".")
         return HeadingRange((sector,))
-
-    def _sector_gradient(self) -> None:
-        if self._peek(",", "with") or self._peek("with"):
-            self._accept(",")
-            self._minimum_climb_gradient()
-        elif self._peek(",", "requires") or self._peek("requires"):
-            self._accept(",")
-            self._expect("requires", "climb", "gradient")
-            self._integer()
-            if self._accept("ft"):
-                self._expect_any("/", "per")
-                self._expect("nm")
-            self._expect("to")
-            self._integer()
 
     def _diverse_sector(self) -> HeadingSector:
         """diverse-sector := sector | nnn ["°"] ("to" | "through") nnn ["°"]
@@ -2364,6 +2381,46 @@ def _require_vcoa_runways_open(vcoa: VcoaGroup, groups: Iterable[RunwayGroup]) -
         for runways in closed
     ):
         raise ParseError("visual climb from a runway with no route", "", 0)
+
+
+def _turned_one_way(
+    sectors: tuple[HeadingSector, ...], runways: tuple[str, ...], turn: Turn
+) -> bool:
+    """Whether every heading in the sectors is reached by turning `turn`, up
+    to a half circle, from the heading each runway's number gives. A
+    helipad has no number, so no heading is reached from it one way."""
+    headings = [_number_heading(runway) for runway in runways]
+    return all(
+        heading is not None and _sector_on_turn_side(sector, heading, turn)
+        for sector in sectors
+        for heading in headings
+    )
+
+
+def _number_heading(runway: str) -> int | None:
+    """The heading a runway's or sea lane's number gives (``14W``: 140°), or
+    ``None`` for a helipad."""
+    number = _RUNWAY_NUMBER.match(runway)
+    return int(number[0]) * 10 if number else None
+
+
+def _sector_on_turn_side(
+    sector: HeadingSector, runway_heading: int, turn: Turn
+) -> bool:
+    """Whether the sector is swept away from `runway_heading` in the turn's
+    direction, nearest end first, within a half circle. A runway number
+    rounds its heading to 10°, so the sector may begin a little behind it."""
+    right = turn is Turn.RIGHT
+    sweeps_turn_way = sector.clockwise == right
+    near, far = (
+        (sector.start, sector.end) if sweeps_turn_way else (sector.end, sector.start)
+    )
+
+    def offset(heading: int) -> int:
+        away = heading - runway_heading if right else runway_heading - heading
+        return (away + _RUNWAY_ROUNDING) % 360 - _RUNWAY_ROUNDING
+
+    return offset(near) <= offset(far) <= 180 + _RUNWAY_ROUNDING
 
 
 def _has_heading_range(group: RunwayGroup) -> bool:
