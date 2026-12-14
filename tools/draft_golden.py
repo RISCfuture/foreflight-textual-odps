@@ -763,8 +763,11 @@ Output: one Procedure object matching the response schema. Every object carries
   just reached, false for inbound or when flown to that navaid, null when the
   text says neither; intercept true when the text joins it on no printed
   heading, "climbing left turn to intercept PUB R-274" or "intercept FHU
-  VOR/DME R-021"), HeadingAndRadial (fly a heading until intercepting a
-  radial: "heading 066° to intercept", "heading 066° and on"), ClimbingTurn
+  VOR/DME R-021"; bearing true when the text prints it as a magnetic bearing
+  or course from or to the navaid, "054° bearing from ADK NDB" as radial 54
+  outbound, "on 162° course to HLE NDB" as radial 342 inbound to HLE),
+  HeadingAndRadial (fly a heading until intercepting a radial: "heading 066°
+  to intercept", "heading 066° and on"), ClimbingTurn
   (a climbing turn, or "turn right", onto its "then" leg; direction null when
   the text gives none; then null for "climbing right turn, thence..." whose
   route is the shared tail's first leg), ClimbInHold (one per hold: "to MQO

@@ -1106,6 +1106,7 @@ def test_parses_heading_ranges(text, groups):
         ),
         ("before climbing on course.", (ProceedOnCourse(),)),
         ("before proceeding enroute.", (ProceedOnCourse(),)),
+        ("before proceeding course.", (ProceedOnCourse(),)),
         ("before proceeding east.", (ProceedOnCourse(toward=(Compass8.E,)),)),
         (
             "before proceeding southeast bound.",
@@ -1446,6 +1447,12 @@ MEA_MCA = EnrouteAltitude(
             "BRK VOR/DME at or above MEA/MCA for route of flight.",
             ClimbInHold(BRK, HOLD_NW, MEA_MCA),
             id="commas left out or added",
+        ),
+        pytest.param(
+            "...climb in BRK VOR/DME holding pattern (hold NW, LT, 159° bearing "
+            "inbound) to 13000.",
+            ClimbInHold(BRK, HOLD_NW, to(13000)),
+            id="inbound course printed as a bearing",
         ),
         pytest.param(
             "...if required, continue climb in holding pattern (hold NW, LT, 159° "

@@ -38,6 +38,7 @@ class NavaidType(StrEnum):
     VORTAC = "VORTAC"
     VOR_DME = "VOR/DME"
     NDB = "NDB"
+    NDB_DME = "NDB/DME"
     DME = "DME"
 
 
@@ -255,7 +256,10 @@ class Radial:
     FSM VORTAC". `intercept` marks a radial joined on no printed heading
     ("climbing left turn to intercept PUB R-274"), rather than one the
     aircraft is already on. `airways` are those printed as running along
-    the radial: "PXR R-260 (V16)".
+    the radial: "PXR R-260 (V16)". `bearing` marks a track printed as a
+    magnetic bearing or course from or to the navaid ("054° bearing from
+    ADK NDB", "on 162° course to HLE NDB"): `radial` is its bearing from
+    the navaid all the same.
     """
 
     navaid: NavaidRef
@@ -266,14 +270,16 @@ class Radial:
     altitude: Altitude | None = None
     intercept: bool = False
     airways: tuple[str, ...] = ()
+    bearing: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
 class HeadingAndRadial:
     """Fly a heading until intercepting a navaid's radial.
 
-    `altitude` and `airways` are as for `Radial`: "to 6000 via heading 310°
-    and ENI R-073 to ENI VORTAC".
+    `altitude`, `airways` and `bearing` are as for `Radial`: "to 6000 via
+    heading 310° and ENI R-073 to ENI VORTAC", "heading 147° and on 162°
+    course to HLE NDB".
     """
 
     heading: int
@@ -284,6 +290,7 @@ class HeadingAndRadial:
     speed: SpeedRestriction | None = None
     altitude: Altitude | None = None
     airways: tuple[str, ...] = ()
+    bearing: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

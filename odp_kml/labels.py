@@ -22,7 +22,6 @@ from .procedure import (
     HeadingRange,
     HeadingSector,
     HoldSpec,
-    NavaidRef,
     Radial,
     SectorBranch,
     SpeedRestriction,
@@ -255,9 +254,15 @@ def radial_label(radial: int) -> str:
     return f"R-{radial:03d}"
 
 
-def navaid_radial_label(navaid: NavaidRef, radial: int) -> str:
-    """A radial with the navaid it belongs to, e.g. ``SAU R-035``."""
-    return f"{navaid.ident} {radial_label(radial)}"
+def track_label(leg: Radial | HeadingAndRadial) -> str:
+    """The track a leg flies with the navaid it belongs to: a radial, e.g.
+    ``SAU R-035``, or a bearing or course as printed, e.g. ``054° from ADK``
+    or ``281° to ILI``."""
+    if not leg.bearing:
+        return f"{leg.navaid.ident} {radial_label(leg.radial)}"
+    if leg.outbound:
+        return f"{leg.radial:03d}° from {leg.navaid.ident}"
+    return f"{(leg.radial + 180) % 360 or 360:03d}° to {leg.navaid.ident}"
 
 
 def dme_label(dme: Dme) -> str:
@@ -325,6 +330,8 @@ def airway_label(airways: tuple[str, ...]) -> str:
 
 
 def radial_phrase(leg: Radial | HeadingAndRadial) -> str:
-    """e.g. ``TPH R-210 inbound``."""
+    """e.g. ``TPH R-210 inbound``, or ``281° to ILI`` for a bearing."""
+    if leg.bearing:
+        return track_label(leg)
     sense = "outbound" if leg.outbound else "inbound"
-    return f"{leg.navaid.ident} {radial_label(leg.radial)} {sense}"
+    return f"{track_label(leg)} {sense}"

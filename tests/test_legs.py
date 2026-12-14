@@ -313,6 +313,66 @@ def test_radial_ends_at_its_own_navaid_set_off_by_a_comma_or_then(text, leg):
     assert group.legs == (leg, ProceedOnCourse())
 
 
+ADK = NavaidRef("ADK", NavaidType.NDB_DME)
+ILI = NavaidRef("ILI", NavaidType.NDB)
+HLE = NavaidRef("HLE", NavaidType.NDB)
+
+
+@pytest.mark.parametrize(
+    ("text", "leg"),
+    [
+        pytest.param(
+            "Rwy 5, climb on bearing 054° from ADK NDB/DME to 4400.",
+            Radial(ADK, 54, outbound=True, until=to(4400), bearing=True),
+            id="ADK bearing from",
+        ),
+        pytest.param(
+            "Rwy 7, climbing right turn to 1500 via 090° bearing from ADK NDB/DME.",
+            ClimbingTurn(
+                Turn.RIGHT,
+                Radial(ADK, 90, outbound=True, until=to(1500), bearing=True),
+            ),
+            id="T11 bearing from after a leading altitude",
+        ),
+        pytest.param(
+            "Rwy 8, climbing right turn via 281° bearing to ILI NDB.",
+            ClimbingTurn(
+                Turn.RIGHT,
+                Radial(ILI, 101, outbound=False, until=AtFix(ILI), bearing=True),
+            ),
+            id="ILI bearing to ends at the NDB",
+        ),
+        pytest.param(
+            "Rwy 23, climb on course 234° to ADK NDB/DME to 4600.",
+            Radial(ADK, 54, outbound=False, until=to(4600), bearing=True),
+            id="ADK course to, to an altitude",
+        ),
+        pytest.param(
+            "Rwy 1, climb on 013°course to ILI NDB.",
+            Radial(ILI, 193, outbound=False, until=AtFix(ILI), bearing=True),
+            id="RUT course printed against its degrees",
+        ),
+        pytest.param(
+            "Rwy 13, climb heading 147° and on 162° course to HLE NDB.",
+            HeadingAndRadial(
+                147, HLE, 342, outbound=False, until=AtFix(HLE), bearing=True
+            ),
+            id="SUN heading and course",
+        ),
+    ],
+)
+def test_bearing_or_course_is_flown_as_the_navaids_radial(text, leg):
+    (group,) = legs_of(text)
+
+    assert group.legs == (leg,)
+
+
+def test_course_naming_no_navaid_is_refused():
+    text = "Rwy 28, climb on course 250° before proceeding on course."
+
+    assert signature_of(text) == "bearing or course from or to no navaid"
+
+
 def test_radial_does_not_end_at_another_navaid_set_off_by_a_comma():
     text = (
         "Rwy 3, climbing left turn on DDY R-202, to CPR VOR/DME before proceeding "

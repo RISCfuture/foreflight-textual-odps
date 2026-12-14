@@ -84,6 +84,8 @@ _ROUTE_PREPOSITIONS = frozenset({"on", "via"})
 _INTERCEPT_WORDS = frozenset({"intercept", "join"})
 # What a radial is flown by once intercepted: "intercept and track on ...".
 _FLY_ON_WORDS = frozenset({"climb", "track", "proceed"})
+# What names a magnetic track to or from a navaid: "054° bearing from ADK NDB".
+_TRACK_WORDS = frozenset({"bearing", "course"})
 # What follows a heading range's first heading: "316° CW 052°".
 _SENSES = frozenset({"cw", "ccw", "clockwise", "counter"})
 # A word of a navaid's name printed in mixed case: "Linden".
@@ -92,6 +94,7 @@ _NAVAID_TYPES = (
     (("vor", "/", "dme"), NavaidType.VOR_DME),
     (("vortac",), NavaidType.VORTAC),
     (("vor",), NavaidType.VOR),
+    (("ndb", "/", "dme"), NavaidType.NDB_DME),
     (("ndb",), NavaidType.NDB),
     (("dme",), NavaidType.DME),
 )
@@ -200,6 +203,8 @@ class LegParser(TokenStream):
         the procedure as "before proceeding on course" does: "..., then
         proceed on course.", "...; then on assigned route.", "..., then on
         course to assigned altitude."."""
+        if self._peek_bearing_course(2):
+            return False
         if self._accept("proceed", "on", "course"):
             self._accept_climb_altitude()
             return True
@@ -590,7 +595,11 @@ class LegParser(TokenStream):
                 return self._direct()
             if self._peek_bound_on_radial():
                 return self._bound_on_radial()
-            if self._accept("on", "course") or self._accept("enroute"):
+            if (
+                self._accept("on", "course")
+                or self._accept("course")
+                or self._accept("enroute")
+            ):
                 return ProceedOnCourse()
             return ProceedOnCourse(toward=self._directions())
         if self._accept("climbing", "on", "course") or self._accept("turn"):
@@ -710,7 +719,7 @@ class LegParser(TokenStream):
                 self._compass_heading()
                 self._expect("heading")
                 return None, None
-            navaid, radial, outbound, _ = self._radial_course()
+            navaid, radial, outbound, *_ = self._radial_course()
             self._bound()
             if outbound is None:
                 return None, None
@@ -980,7 +989,7 @@ class LegParser(TokenStream):
         the climb turns toward the fix, so it is refused.
         """
         self._expect("climb")
-        if self._accept("on", "course"):
+        if not self._peek_bearing_course(1) and self._accept("on", "course"):
             self._accept_climb_altitude()
             return ProceedOnCourse()
         if self._peek("direct"):
@@ -1077,6 +1086,7 @@ class LegParser(TokenStream):
             or self._peek("hdg", offset=1)
             or self._peek("the", offset=1)
             or self._peek_navaid(1)
+            or self._peek_bearing_course(1)
         )
 
     def _on_route(self) -> ClimbHeading | HeadingAndRadial | Radial:
@@ -1275,22 +1285,31 @@ class LegParser(TokenStream):
         return self._peek("to") and self._peek_any_of(_INTERCEPT_WORDS, offset=1)
 
     def _peek_and_radial(self) -> bool:
-        """``and SNS VORTAC R-225`` or ``and on [the] PDZ R-278`` after a
-        heading."""
+        """``and SNS VORTAC R-225``, ``and on [the] PDZ R-278`` or ``and on
+        162° course to HLE NDB`` after a heading."""
         navaid = 2 if self._peek("and", "on") else 1
         if self._peek("the", offset=navaid):
             navaid += 1
-        return self._peek("and") and self._peek_navaid(navaid)
+        return self._peek("and") and (
+            self._peek_navaid(navaid) or self._peek_bearing_course(navaid)
+        )
 
     def _heading_and_radial(
         self, heading: int, sense: bool | None = None
     ) -> HeadingAndRadial:
-        navaid, radial, direction, airways = self._radial_course()
+        navaid, radial, direction, airways, bearing = self._radial_course()
         direction = self._one_sense(sense, direction)
-        altitude, until = self._radial_end(navaid)
+        altitude, until = self._track_end(navaid, direction, bearing)
         outbound = self._outbound(direction, navaid, until)
         return HeadingAndRadial(
-            heading, navaid, radial, outbound, until, altitude=altitude, airways=airways
+            heading,
+            navaid,
+            radial,
+            outbound,
+            until,
+            altitude=altitude,
+            airways=airways,
+            bearing=bearing,
         )
 
     def _with_altitude[L: Direct | Radial | HeadingAndRadial](
@@ -1310,14 +1329,20 @@ class LegParser(TokenStream):
         outbound. `sense` is one printed before the radial ("track outbound
         on HOM VOR/DME R-210").
         """
-        navaid, radial, direction, airways = self._radial_course()
+        navaid, radial, direction, airways, bearing = self._radial_course()
         direction = self._one_sense(sense, direction)
         if direction is None and self._just_reached(navaid):
             direction = True
-        altitude, until = self._radial_end(navaid)
+        altitude, until = self._track_end(navaid, direction, bearing)
         outbound = self._outbound(direction, navaid, until)
         return Radial(
-            navaid, radial, outbound, until, altitude=altitude, airways=airways
+            navaid,
+            radial,
+            outbound,
+            until,
+            altitude=altitude,
+            airways=airways,
+            bearing=bearing,
         )
 
     def _one_sense(self, before: bool | None, after: bool | None) -> bool | None:
@@ -1325,6 +1350,17 @@ class LegParser(TokenStream):
         if None not in (before, after) and before != after:
             raise self._error("radial sense printed both ways")
         return after if before is None else before
+
+    def _track_end(
+        self, navaid: NavaidRef, outbound: bool | None, bearing: bool
+    ) -> tuple[Altitude | None, Until | None]:
+        """The radial's end, as `_radial_end`; a bearing or course to its
+        navaid that prints no other end ends there: "via 281° bearing to ILI
+        NDB"."""
+        altitude, until = self._radial_end(navaid)
+        if bearing and outbound is False and until is None:
+            until = AtFix(navaid)
+        return altitude, until
 
     def _radial_end(self, navaid: NavaidRef) -> tuple[Altitude | None, Until | None]:
         """radial-end := [altitude-before-fix] (fix-to-cross | [[","] ["then"]
@@ -1454,24 +1490,31 @@ class LegParser(TokenStream):
         self._expect("on")
         return sense
 
-    def _radial_course(self) -> tuple[NavaidRef, int, bool | None, tuple[str, ...]]:
-        """radial-course := ["the"] navaid "R-nnn" ["(" airways ")"]
-        ["outbound" | "inbound" | bound]
+    def _radial_course(
+        self,
+    ) -> tuple[NavaidRef, int, bool | None, tuple[str, ...], bool]:
+        """radial-course := ["the"] (navaid "R-nnn" ["(" airways ")"]
+        ["outbound" | "inbound" | bound] | bearing-course)
 
-        Returns the navaid, the radial, its sense if printed, and the airways
-        printed as running along it ("PXR R-260 (V16) westbound").
+        Returns the navaid, the radial, whether it is flown outbound (``None``
+        when not printed), the airways printed as running along it ("PXR
+        R-260 (V16) westbound") and whether it is printed as a bearing or
+        course.
         """
         self._accept("the")
+        if self._peek_bearing_course():
+            navaid, radial, outbound = self._bearing_course()
+            return navaid, radial, outbound, (), True
         navaid = self._navaid()
         radial = self._radial()
         airways = self._radial_airways()
         if self._accept("outbound"):
-            return navaid, radial, True, airways
+            return navaid, radial, True, airways, False
         if self._accept("inbound"):
-            return navaid, radial, False, airways
+            return navaid, radial, False, airways, False
         if self._peek_bound():
-            return navaid, radial, self._bound_outbound(radial), airways
-        return navaid, radial, None, airways
+            return navaid, radial, self._bound_outbound(radial), airways, False
+        return navaid, radial, None, airways, False
 
     def _radial_airways(self) -> tuple[str, ...]:
         if not (self._peek("(") and self._peek_airway(1)):
@@ -1480,6 +1523,34 @@ class LegParser(TokenStream):
         airways = self._airways()
         self._expect(")")
         return airways
+
+    def _peek_bearing_course(self, offset: int = 0) -> bool:
+        """``bearing 054°``, ``course 234°``, ``281° bearing`` or ``013°course``."""
+        if self._peek_any_of(_TRACK_WORDS, offset):
+            return self._peek_integer(offset + 1)
+        word = offset + (2 if self._peek("°", offset=offset + 1) else 1)
+        return self._peek_integer(offset) and self._peek_any_of(_TRACK_WORDS, word)
+
+    def _bearing_course(self) -> tuple[NavaidRef, int, bool]:
+        """bearing-course := (("bearing" | "course") nnn ["°"] | nnn ["°"]
+        ("bearing" | "course")) ("from" | "to") navaid
+
+        A magnetic bearing or course from a navaid is its radial flown
+        outbound; one to it, the reciprocal radial flown inbound: "on
+        bearing 054° from ADK NDB/DME", "via 281° bearing to ILI NDB". One
+        naming neither ("on course 250°") gives no sense, so it is refused.
+        Returns the navaid, the radial and whether it is flown outbound.
+        """
+        if self._accept_any(*_TRACK_WORDS):
+            course = self._compass_heading()
+        else:
+            course = self._compass_heading()
+            self._expect_any(*_TRACK_WORDS)
+        outbound = self._accept("from")
+        if not (outbound or self._accept("to")):
+            raise self._error("bearing or course from or to no navaid")
+        navaid = self._navaid()
+        return navaid, course if outbound else _reciprocal(course), outbound
 
     def _bound_outbound(self, radial: int) -> bool:
         """A direction of flight printed after the radial in place of "inbound"
@@ -2017,11 +2088,12 @@ class LegParser(TokenStream):
 
     def _hold_spec(self) -> tuple[NavaidRef | FixRef | None, HoldSpec]:
         """hold-spec := "(" [target] ["hold" [","]] compass [","] hold-turns [","]
-        nnn ["°"] [","] "inbound" ")"
+        nnn ["°"] [","] ["bearing"] "inbound" ")"
 
         The commas are sometimes left out or doubled ("right turns 147°
-        Inbound", "258°, inbound"). A side that disagrees with the inbound
-        course's reciprocal contradicts the course. Returns the
+        Inbound", "258°, inbound"); an NDB's inbound course may be printed
+        as its bearing ("104° bearing inbound"). A side that disagrees with
+        the inbound course's reciprocal contradicts the course. Returns the
         fix named inside the parentheses, if any, and the hold.
         """
         start = self._index
@@ -2038,6 +2110,7 @@ class LegParser(TokenStream):
         inbound = self._integer()
         self._accept("°")
         self._accept(",")
+        self._accept("bearing")
         self._expect("inbound", ")")
         if not _side_agrees(direction, inbound):
             self._index = start
@@ -2215,6 +2288,12 @@ def _bound_sense(bound: Compass8, radial: int) -> bool | None:
 def _compass_bearing(point: Compass8) -> int:
     """``N`` → 0, ``NE`` → 45, … ``NW`` → 315."""
     return list(Compass8).index(point) * 45
+
+
+def _reciprocal(course: int) -> int:
+    """The reciprocal of a magnetic course, from 001 to 360 as radials are
+    printed."""
+    return (course + 179) % MAX_HEADING + 1
 
 
 def _speed_restriction_of(leg: Leg) -> SpeedRestriction | None:

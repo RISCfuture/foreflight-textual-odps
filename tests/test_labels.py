@@ -10,6 +10,7 @@ from odp_kml.labels import (
     hold_label,
     not_shown_lines,
     speed_label,
+    track_label,
     vcoa_label,
 )
 from odp_kml.procedure import (
@@ -20,6 +21,8 @@ from odp_kml.procedure import (
     HeadingRange,
     HeadingSector,
     HoldSpec,
+    NavaidRef,
+    Radial,
     SpeedRestriction,
     Turn,
 )
@@ -66,6 +69,19 @@ def test_hold_label_gives_inbound_course_turns_and_altitude():
     assert hold_label(spec, None, "plain") == "Hold 046° LT"
     mea = EnrouteAltitude(("MEA",), AltitudeKind.AT_OR_ABOVE, "at or above MEA")
     assert hold_label(spec, mea, "plain") == "Hold 046° LT ≥MEA"
+
+
+@pytest.mark.parametrize(
+    ("leg", "expected"),
+    [
+        (Radial(NavaidRef("SAU"), 35, outbound=False), "SAU R-035"),
+        (Radial(NavaidRef("ADK"), 54, outbound=True, bearing=True), "054° from ADK"),
+        (Radial(NavaidRef("ILI"), 101, outbound=False, bearing=True), "281° to ILI"),
+        (Radial(NavaidRef("ABC"), 180, outbound=False, bearing=True), "360° to ABC"),
+    ],
+)
+def test_track_label_names_a_bearing_as_printed(leg, expected):
+    assert track_label(leg) == expected
 
 
 def test_vcoa_label_wraps_the_altitude_in_parentheses():

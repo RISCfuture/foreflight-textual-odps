@@ -78,6 +78,12 @@ with certainty:
   it ending established on it ("until established direct RIW VOR", or, on
   a visual climb flying it, "until established on VXV R-336 southeast
   bound").
+- Magnetic bearings and courses from or to a navaid ("climb on bearing
+  054° from ADK NDB/DME to 4400", "via 281° bearing to ILI NDB", "heading
+  147° and on 162° course to HLE NDB"), flown as its radial outbound or
+  inbound and labelled as printed (`054° from ADK`, `281° to ILI`). One
+  to a navaid ends there unless the text ends it sooner. A course that
+  names no navaid it runs from or to ("on course 250°") is not drawn.
 - "Proceed on course" after a runway's legs as a short dashed stub, bent
   toward any published turn restriction. A published direction ("before
   proceeding northbound", read against true north) turns the stub onto
@@ -295,7 +301,7 @@ used whenever the text does not otherwise constrain the geometry:
 | Wedge label clearance | Labels sized for about 20 NM across an iPad screen |
 | Runway-group shades | Same perceived lightness as the airport's color; hue within 15° of it and at most a third of the way to a comparably vivid palette color; chroma down to 60% from four groups on |
 | Magnetic headings | Airport's variation of record (WMM if unpublished) |
-| Magnetic radials | Referenced navaid's own station declination |
+| Magnetic radials, and bearings and courses from or to a navaid | Referenced navaid's own station declination: its magnetic variation of record, which FAA Order 8260.19J ¶2-5-3g(1)(a) applies to the tracks and courses of a ground-based navaid |
 
 ## Data sources
 
@@ -305,11 +311,11 @@ used whenever the text does not otherwise constrain the geometry:
 - FAA NASR 28-day subscription CSV — APT (airports), NAV (navaids), FIX
   (fixes), HPF (holding patterns), and AWY (airways) — for identifiers,
   positions, magnetic variation, and airway MEAs.
-- FAA Orders 8260.3G (TERPS) and 8260.46K, and Instrument Flight
-  Procedures Information Bulletin (IFP IB / IAC) 7, for the construction
-  rules a textual ODP follows. The intercept-angle rule quoted under
-  Depiction assumptions comes from the previous edition, 8260.3F
-  ¶13-3-3b(2).
+- FAA Orders 8260.3G (TERPS), 8260.19J and 8260.46K, and Instrument
+  Flight Procedures Information Bulletin (IFP IB / IAC) 7, for the
+  construction rules a textual ODP follows. The intercept-angle rule
+  quoted under Depiction assumptions comes from the previous edition,
+  8260.3F ¶13-3-3b(2).
 
 FAA aeronautical data is in the public domain.
 

@@ -25,12 +25,12 @@ from .labels import (
     heading_range_lines,
     heading_range_phrases,
     hold_label,
-    navaid_radial_label,
     radial_phrase,
     runway_tag,
     sector_branch_lines,
     sector_branch_phrases,
     speed_label,
+    track_label,
     turn_phrase,
     vcoa_label,
 )
@@ -2118,7 +2118,7 @@ def _require_at(ctx: _Context, ident: str, end: Vec, leg) -> None:
 
 
 def _draw_radial(ctx: _Context, leg, navaid: Vec, far: Vec) -> None:
-    radial = navaid_radial_label(leg.navaid, leg.radial)
+    radial = track_label(leg)
     ctx.polyline(radial, Style.RADIAL, [navaid, far])
     anchor = midpoint(navaid, far)
     ctx.label(
