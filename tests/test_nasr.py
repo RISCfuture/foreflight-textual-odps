@@ -119,15 +119,17 @@ class TestAirports:
     def test_unknown_runway_end_is_none(self, nasr_data):
         assert nasr_data.airports["SQL"].runway_end("99") is None
 
-    def test_single_ended_helipad_pseudo_runway_is_excluded(self, nasr_data):
-        runway_ids = {r.id for r in nasr_data.airports["TPH"].runways}
-        assert runway_ids == {"11/29", "15/33"}
+    def test_single_ended_helipad_is_a_helipad_not_a_runway(self, nasr_data):
+        tph = nasr_data.airports["TPH"]
+        assert {r.id for r in tph.runways} == {"11/29", "15/33"}
+        assert tph.helipad("h1").position is not None
+        assert tph.helipad("H2") is None
 
     def test_closed_airport_is_excluded(self, nasr_data):
         assert "13CL" not in nasr_data.airports
 
-    def test_non_airport_site_type_is_excluded(self, nasr_data):
-        assert "26CN" not in nasr_data.airports
+    def test_heliport_is_a_departure_site(self, nasr_data):
+        assert "26CN" in nasr_data.airports
 
     def test_runway_end_accepts_an_unpadded_numeric_id(self, nasr_data):
         end = nasr_data.airports["BAM"].runway_end("4")

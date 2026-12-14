@@ -25,6 +25,7 @@ from .geo import (
 )
 from .minimums import ClimbGradient
 from .procedure import (
+    SEA_LANE_SUFFIX,
     AirwayMea,
     ClimbInHold,
     Compass8,
@@ -36,6 +37,8 @@ from .procedure import (
     Procedure,
     Radial,
     Turn,
+    helipad_designator,
+    is_helipad,
 )
 from .resolved import (
     RADIAL_ALONG_AIRWAY_DEG,
@@ -155,9 +158,13 @@ def _walk(node):
 def _resolve_runway(
     airport: nasr.Airport, rwy: str, min_climb: dict[str, ClimbGradient] | None
 ) -> RunwayStart:
-    """The `RunwayStart` for departing runway `rwy` at `airport`."""
-    end = airport.runway_end(rwy)
-    reciprocal = airport.reciprocal_end(rwy)
+    """The `RunwayStart` for departing runway, sea lane or helipad `rwy` at
+    `airport`."""
+    if is_helipad(rwy):
+        return _resolve_helipad(airport, rwy, min_climb)
+    end_id = _nasr_end_id(airport, rwy)
+    end = airport.runway_end(end_id)
+    reciprocal = airport.reciprocal_end(end_id)
     if (
         end is None
         or reciprocal is None
@@ -170,7 +177,7 @@ def _resolve_runway(
             f'runway "{rwy}" at {airport.lid}',
         )
     course_true = initial_bearing(end.position, reciprocal.position)
-    der = _der_position(airport, rwy, end, reciprocal)
+    der = _der_position(airport, end_id, end, reciprocal)
     der_elevation_ft = (
         reciprocal.elevation_ft
         if reciprocal.elevation_ft is not None
@@ -181,7 +188,50 @@ def _resolve_runway(
         der=der,
         der_elevation_ft=der_elevation_ft,
         course_true=course_true,
-        min_climb=(min_climb or {}).get(rwy),
+        min_climb=_published_gradient(min_climb, rwy, end_id),
+    )
+
+
+def _published_gradient(
+    min_climb: dict[str, ClimbGradient] | None, *names: str
+) -> ClimbGradient | None:
+    """The gradient the takeoff minimums publish under the first of `names`
+    they name: a runway as printed, then as NASR's id ("Rwy 6" printed for
+    "Sea Lane 6")."""
+    return next((min_climb[name] for name in names if name in (min_climb or {})), None)
+
+
+def _nasr_end_id(airport: nasr.Airport, rwy: str) -> str:
+    """The NASR id of the runway end `rwy` names: its own, or the sea lane's
+    where the airport has a sea lane of that number and no runway ("Rwy 6"
+    at a seaplane base names its 06W)."""
+    lane = rwy + SEA_LANE_SUFFIX
+    if airport.runway_end(rwy) is None and airport.runway_end(lane) is not None:
+        return lane
+    return rwy
+
+
+def _resolve_helipad(
+    airport: nasr.Airport, name: str, min_climb: dict[str, ClimbGradient] | None
+) -> RunwayStart:
+    """The `RunwayStart` for a departure from the center of helipad `name`:
+    the one NASR designates as the text does ("HELIPAD H1" is NASR's H1),
+    which has no course of its own. A helipad printed by name alone ("EAST
+    HELIPAD") names none."""
+    designator = helipad_designator(name)
+    pad = airport.helipad(designator) if designator else None
+    if pad is None or pad.position is None:
+        raise ResolveError(
+            Kind.RUNWAY_MISSING, "helipad not found", f'"{name}" at {airport.lid}'
+        )
+    return RunwayStart(
+        runway=name,
+        der=pad.position,
+        der_elevation_ft=(
+            pad.elevation_ft if pad.elevation_ft is not None else airport.elevation_ft
+        ),
+        course_true=None,
+        min_climb=(min_climb or {}).get(name),
     )
 
 

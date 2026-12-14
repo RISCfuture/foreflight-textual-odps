@@ -12,9 +12,17 @@ from __future__ import annotations
 import dataclasses
 import re
 
+from .procedure import HELIPAD, SEA_LANE_SUFFIX
+
+# Where each runway's, sea lane's or helipad's entry begins: "Rwys 4, 35,",
+# "Sea Lane 14,", "Helipads C, G,".
+_ENTRY_START = r"\b(?:Rwys? ?\d|Sea Lanes? \d|Helipads? [A-Z])"
 _TAKEOFF_MINIMUMS_ENTRY = re.compile(
-    r"\bRwys? ?(?P<runways>\d{1,2}[LRC]?(?:/[LRC])?"
-    r"(?:\s*,\s*\d{1,2}[LRC]?(?:/[LRC])?)*)\s*,(?P<body>.*?)(?=\bRwys? ?\d|$)",
+    r"\b(?:Rwys? ?(?P<runways>\d{1,2}[LRC]?(?:/[LRC])?"
+    r"(?:\s*,\s*\d{1,2}[LRC]?(?:/[LRC])?)*)"
+    r"|Sea Lanes? (?P<lanes>\d{1,2}(?:\s*,\s*\d{1,2})*)"
+    r"|Helipads? (?P<helipads>[A-Z][A-Z0-9]*(?:, [A-Z][A-Z0-9]*)*))"
+    rf"\s*,(?P<body>.*?)(?={_ENTRY_START}|$)",
     re.MULTILINE,
 )
 _STANDARD_MIN_CLIMB = re.compile(
@@ -39,12 +47,13 @@ class ClimbGradient:
 def parse_takeoff_minimums(text: str) -> dict[str, ClimbGradient]:
     """Each runway's published minimum climb gradient with standard minimums,
     e.g. ``{"15": ClimbGradient(320.0, 9100)}``; runways without one are
-    skipped."""
+    skipped. Sea lanes and helipads go by the names the procedure grammar
+    gives them (``14W``, ``HELIPAD H1``)."""
     return {
         runway: ClimbGradient(float(climb[1]), int(climb[2]) if climb[2] else None)
         for entry in _TAKEOFF_MINIMUMS_ENTRY.finditer(text)
         if (climb := _STANDARD_MIN_CLIMB.search(entry["body"]))
-        for runway in _runway_ids(entry["runways"])
+        for runway in _entry_ids(entry)
     }
 
 
@@ -68,7 +77,7 @@ def visual_climb_runways(text: str) -> tuple[str, ...]:
             runway
             for entry in _TAKEOFF_MINIMUMS_ENTRY.finditer(text)
             if _VISUAL_CLIMB_MINIMUM.search(entry["body"])
-            for runway in _runway_ids(entry["runways"])
+            for runway in _entry_ids(entry)
         )
     )
 
@@ -77,12 +86,22 @@ def _named_runways(line: str) -> set[str]:
     return {
         runway
         for entry in _TAKEOFF_MINIMUMS_ENTRY.finditer(line)
-        for runway in _runway_ids(entry["runways"])
+        for runway in _entry_ids(entry)
     }
 
 
 def _may_bind(named: set[str], runways: tuple[str, ...]) -> bool:
     return not named or not runways or not named.isdisjoint(runways)
+
+
+def _entry_ids(entry: re.Match[str]) -> list[str]:
+    """The runways, sea lanes (``14W``) or helipads (``HELIPAD C``) an entry
+    names."""
+    if entry["lanes"]:
+        return [lane + SEA_LANE_SUFFIX for lane in _runway_ids(entry["lanes"])]
+    if entry["helipads"]:
+        return [f"{HELIPAD} {pad}" for pad in entry["helipads"].split(", ")]
+    return _runway_ids(entry["runways"])
 
 
 def _runway_ids(runway_list: str) -> list[str]:

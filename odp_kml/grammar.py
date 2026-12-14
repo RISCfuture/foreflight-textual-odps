@@ -30,6 +30,7 @@ from .legs import (
 from .minimums import visual_climb_runways
 from .normalize import normalize
 from .procedure import (
+    SEA_LANE_SUFFIX,
     Advisory,
     AdvisoryKind,
     Altitude,
@@ -425,6 +426,8 @@ _DP_NAME_MAX_TOKENS = 8
 # "Prairie du Chien Muni", "Truth or Consequences Muni", "Harriman-and-West".
 _AIRPORT_NAME_CONNECTORS = frozenset({"and", "at", "du", "or"})
 _DEPARTURE_WORDS = ("departure", "departures")
+# What a header for every departure point reads: "All Rwys", "All Sea Lanes".
+_ALL_RUNWAYS = (("all", "rwys"), ("all", "runways"), ("all", "sea", "lanes"))
 _NA_REASONS = ("obstacles", "atc", "terrain", "environmental")
 # Restricted areas carry four digits ("R-5311"), radials three ("R-072").
 _RESTRICTED_AREA = re.compile(r"R-\d{4}")
@@ -644,6 +647,8 @@ class _Parser(LegParser):
         """The runways a header at token `index` names up to the first word
         the grammar cannot read: ``Rwys 20C, 20R climb`` names 20C and 20R,
         although the header needs a comma after them."""
+        if not self._opens_header(index):
+            return self._runways_at(index)
         resume = self._index
         self._index = index
         runways: list[str] = []
@@ -673,7 +678,11 @@ class _Parser(LegParser):
         closing a runway header ("Rwy 4: Climb ...") leads into its route."""
         return any(
             self._tokens[index].text == ":"
-            and (self._starts_line(index + 1) or self._opens_header(index + 1))
+            and (
+                self._starts_line(index + 1)
+                or self._opens_header(index + 1)
+                or self._peek_lane_or_pad(index + 1 - self._index)
+            )
             for index in range(start, min(end, len(self._tokens) - 1))
         )
 
@@ -682,6 +691,16 @@ class _Parser(LegParser):
             "rwy",
             "rwys",
         )
+
+    def _names_departure_at(self, index: int) -> bool:
+        """Whether a header naming a runway, sea lane or helipad begins at
+        token `index`."""
+        following = self._tokens[index + 1 : index + 2]
+        return (
+            self._opens_header(index)
+            and bool(following)
+            and bool(_RUNWAY.fullmatch(following[0].text))
+        ) or self._peek_lane_or_pad(index - self._index)
 
     def _withhold_everything(
         self, groups: list[RunwayGroup], error: ParseError
@@ -739,7 +758,7 @@ class _Parser(LegParser):
     def _header_after(self, index: int) -> bool:
         """Whether a runway header opens a line or sentence after `index`."""
         return any(
-            self._tokens[later].lower in ("rwy", "rwys") and self._opens_group(later)
+            self._names_departure_at(later) and self._opens_group(later)
             for later in range(index + 1, len(self._tokens))
         )
 
@@ -797,16 +816,12 @@ class _Parser(LegParser):
         )
         following = self._tokens[index + 1] if index + 1 < len(self._tokens) else None
         return at_boundary and (
-            (
-                token.lower in ("rwy", "rwys")
-                and following is not None
-                and bool(_RUNWAY.fullmatch(following.text))
-            )
+            self._names_departure_at(index)
             or (token.text == "..." and "\n" in self._text[previous.end : token.start])
             or (
                 token.lower == "all"
                 and following is not None
-                and following.lower in ("aircraft", "rwys", "runways")
+                and following.lower in ("aircraft", "rwys", "runways", "sea")
             )
         )
 
@@ -861,7 +876,7 @@ class _Parser(LegParser):
         ("All other courses: …", "or climb on a heading between …") and each
         turn alternative is another group for the same runways.
         """
-        if self._accept("all", "rwys") or self._accept("all", "runways"):
+        if self._accept_all_runways():
             self._header_runways = ()
             self._expect(",")
             return self._all_runways_group()
@@ -1037,10 +1052,8 @@ class _Parser(LegParser):
 
     def _later_runway_header(self) -> bool:
         return any(
-            token.lower in ("rwy", "rwys")
-            and (following := self._tokens[index + 1 : index + 2])
-            and _RUNWAY.fullmatch(following[0].text)
-            for index, token in enumerate(self._tokens[self._index :], self._index)
+            self._names_departure_at(index)
+            for index in range(self._index, len(self._tokens))
         )
 
     def _peek_thence_sentence(self) -> bool:
@@ -1257,12 +1270,19 @@ class _Parser(LegParser):
         return group
 
     def _runway_header(self) -> tuple[str, ...]:
-        """runway-header := ("Rwy" | "Rwys") runway ("," runway)* ("," | ":" | ↓)
+        """runway-header := ("Rwy" | "Rwys" | "Sea Lane" | "Sea Lanes") runway
+                            ("," runway)* ("," | ":" | ↓)
+                          | helipad
 
         ↓: the header also ends, unconsumed, at a climb printed without the
-        comma before it ("Rwys 20C, 20R climb heading 201°").
+        comma before it ("Rwys 20C, 20R climb heading 201°"). A sea lane goes
+        by NASR's id for it, its number marked for water: "Sea Lane 14" names
+        ``14W``.
         """
-        if not self._accept_any("rwy", "rwys"):
+        if self._peek_helipad():
+            return (self._helipad(),)
+        suffix = SEA_LANE_SUFFIX if self._accept_sea_lane() else ""
+        if not suffix and not self._accept_any("rwy", "rwys"):
             raise self._unmatched()
         runways = [*self._runway()]
         while not self._accept(":"):
@@ -1272,7 +1292,24 @@ class _Parser(LegParser):
             if not self._peek_runway():
                 break
             runways.extend(self._runway())
-        return tuple(runways)
+        return tuple(runway + suffix for runway in runways)
+
+    def _accept_sea_lane(self) -> bool:
+        return self._accept("sea", "lane") or self._accept("sea", "lanes")
+
+    def _helipad(self) -> str:
+        """helipad := ("Helipad" designator | name "Helipad") ("," | ":")
+                      ["from center of helipad,"]
+
+        The helipad goes by its name as printed, in capitals: "Helipad H1"
+        names ``HELIPAD H1``, "East Helipad" ``EAST HELIPAD``. Every
+        departure from a helipad sets out from its center.
+        """
+        name = f"{self._next().text} {self._next().text}".upper()
+        self._expect_any(",", ":")
+        if self._accept("from", "center", "of", "helipad"):
+            self._expect(",")
+        return name
 
     def _peek_runway(self) -> bool:
         token = self._token()
@@ -1958,21 +1995,25 @@ class _Parser(LegParser):
         return dataclasses.replace(group, speed=speed)
 
     def _peek_vcoa_runways(self) -> bool:
-        return any(
-            self._peek(*words)
-            for words in (("rwy",), ("rwys",), ("all", "rwys"), ("all", "runways"))
+        return (
+            any(self._peek(*words) for words in (("rwy",), ("rwys",), *_ALL_RUNWAYS))
+            or self._peek_lane_or_pad()
         )
 
     def _vcoa_runways(self) -> tuple[str, ...]:
-        """vcoa-runways := runway-header | "All" ("Rwys" | "runways") ("," | ":")
+        """vcoa-runways := runway-header | "All" ("Rwys" | "runways" | "Sea
+        Lanes") ("," | ":")
 
         An empty tuple means every runway.
         """
-        if self._peek("rwy") or self._peek("rwys"):
+        if self._peek("rwy") or self._peek("rwys") or self._peek_lane_or_pad():
             return self._runway_header()
-        if self._accept("all", "rwys") or self._accept("all", "runways"):
+        if self._accept_all_runways():
             self._expect_any(",", ":")
         return ()
+
+    def _accept_all_runways(self) -> bool:
+        return any(self._accept(*words) for words in _ALL_RUNWAYS)
 
     def _atc_approval(self) -> bool:
         """atc-approval := "obtain ATC approval for" ("VCOA" | "climb in visual
@@ -2050,7 +2091,7 @@ class _Parser(LegParser):
 
     def _airport_name(self) -> None:
         """airport-name := (Capitalized-word ["'s"] | "/" | "(" | ")" | "-")+
-                           ["airport"]
+                           ["airport" | "seaplane base"]
 
         The name has at least one mixed-case word and no navaid type, so a
         navaid or fix is never mistaken for the airport. A lowercase "at",
@@ -2077,6 +2118,7 @@ class _Parser(LegParser):
         if not any(token.text[1:].islower() for token in name):
             self._index = start
             raise self._unmatched()
+        self._accept("seaplane", "base")
 
     def _peek_name_connector(self) -> bool:
         token, following = self._token(), self._token(1)

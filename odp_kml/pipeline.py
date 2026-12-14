@@ -39,6 +39,7 @@ from .procedure import (
     RunwayGroup,
     SpeedRestriction,
     Thence,
+    is_helipad,
 )
 from .resolve import ResolveError, resolve
 from .sections import Sections, split_sections
@@ -496,8 +497,13 @@ def _with_not_shown_label(drawing: AirportDrawing, parts: list[str]) -> AirportD
 
 
 def _runways_part(runways: tuple[str, ...]) -> str:
-    """``RWY 11`` or ``RWY 16L/16R``; ``other runways`` when none was read."""
-    return f"RWY {'/'.join(runways)}" if runways else UNNAMED_PART
+    """``RWY 11``, ``RWY 16L/16R`` or a helipad's name (``EAST HELIPAD``);
+    ``other runways`` when none was read."""
+    if not runways:
+        return UNNAMED_PART
+    if any(map(is_helipad, runways)):
+        return "/".join(runways)
+    return f"RWY {'/'.join(runways)}"
 
 
 def _unparsed_part(unparsed: Unparsed) -> str:

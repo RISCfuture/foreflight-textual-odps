@@ -427,9 +427,29 @@ class SectorBranch:
 Leg = BranchLeg | SectorBranch
 
 
+HELIPAD = "HELIPAD"
+SEA_LANE_SUFFIX = "W"
+
+
+def is_helipad(departure: str) -> bool:
+    """Whether a runway group's departure point is a helipad, named as printed
+    ("HELIPAD H1", "EAST HELIPAD"), rather than a runway ("15") or a sea lane
+    by NASR's id for it ("14W")."""
+    return HELIPAD in departure.split()
+
+
+def helipad_designator(departure: str) -> str | None:
+    """The designator a helipad is printed with ("HELIPAD H1" → "H1"), or
+    None for one printed by name alone ("EAST HELIPAD")."""
+    word, _, designator = departure.partition(" ")
+    return designator if word == HELIPAD else None
+
+
 @dataclasses.dataclass(frozen=True)
 class RunwayGroup:
-    """The legs flown from one or more runways sharing the same departure."""
+    """The legs flown from one or more runways sharing the same departure.
+
+    A group may depart from a sea lane or a helipad instead (`is_helipad`)."""
 
     runways: tuple[str, ...]
     legs: tuple[Leg, ...]

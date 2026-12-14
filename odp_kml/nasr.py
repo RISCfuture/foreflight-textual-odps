@@ -24,8 +24,10 @@ if TYPE_CHECKING:
 
 NASR_ZIP_URL = "https://nfdc.faa.gov/webContent/28DaySub/extra/{tag}_{group}_CSV.zip"
 
-_AIRPORT_SITE_TYPE = "A"
+# Airports, seaplane bases and heliports: the sites with textual ODPs.
+_DEPARTURE_SITE_TYPES = frozenset({"A", "C", "H"})
 _OPERATIONAL_STATUS = "O"
+_HELIPAD_PREFIX = "H"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -56,6 +58,11 @@ class Airport:
     elevation_ft: float
     mag_var_east: float | None
     runways: tuple[Runway, ...]
+    helipads: tuple[RunwayEnd, ...] = ()
+
+    def helipad(self, pad_id: str) -> RunwayEnd | None:
+        """The helipad NASR designates ``pad_id`` (e.g. "H1"), or None if absent."""
+        return next((pad for pad in self.helipads if pad.id == pad_id.upper()), None)
 
     def runway_end(self, end_id: str) -> RunwayEnd | None:
         """The runway end named ``end_id`` (e.g. "15" or "4"), or None if absent."""
@@ -269,31 +276,50 @@ def _load_airports(apt_zip: Path) -> dict[str, Airport]:
 
     airports = {}
     for row in base_rows:
-        if not _is_operational_airport(row):
+        if not _is_operational_departure_site(row):
             continue
         lid = row["ARPT_ID"]
+        records = [
+            (runway_row, ends_by_runway.get((lid, runway_row["RWY_ID"]), []))
+            for runway_row in runways_by_airport.get((lid,), [])
+        ]
         runways = tuple(
             runway
-            for runway in (
-                _load_runway(
-                    runway_row, ends_by_runway.get((lid, runway_row["RWY_ID"]), [])
-                )
-                for runway_row in runways_by_airport.get((lid,), [])
-            )
+            for runway in (_load_runway(*record) for record in records)
             if runway is not None
         )
-        airports[lid] = _load_airport(row, runways)
+        helipads = tuple(
+            _load_runway_end(end_rows[0])
+            for runway_row, end_rows in records
+            if _is_helipad(runway_row, end_rows)
+        )
+        airports[lid] = _load_airport(row, runways, helipads)
     return airports
 
 
-def _is_operational_airport(row: dict[str, str]) -> bool:
+def _is_operational_departure_site(row: dict[str, str]) -> bool:
     return (
-        row["SITE_TYPE_CODE"] == _AIRPORT_SITE_TYPE
+        row["SITE_TYPE_CODE"] in _DEPARTURE_SITE_TYPES
         and row["ARPT_STATUS"] == _OPERATIONAL_STATUS
     )
 
 
-def _load_airport(row: dict[str, str], runways: tuple[Runway, ...]) -> Airport:
+def _is_helipad(runway_row: dict[str, str], end_rows: list[dict[str, str]]) -> bool:
+    """Whether the APT_RWY record is a helipad: one end, named as the record
+    is ("H1")."""
+    pad_id = runway_row["RWY_ID"]
+    return (
+        pad_id.startswith(_HELIPAD_PREFIX)
+        and len(end_rows) == 1
+        and end_rows[0]["RWY_END_ID"] == pad_id
+    )
+
+
+def _load_airport(
+    row: dict[str, str],
+    runways: tuple[Runway, ...],
+    helipads: tuple[RunwayEnd, ...],
+) -> Airport:
     return Airport(
         lid=row["ARPT_ID"],
         icao=row["ICAO_ID"] or None,
@@ -304,6 +330,7 @@ def _load_airport(row: dict[str, str], runways: tuple[Runway, ...]) -> Airport:
         elevation_ft=float(row["ELEV"]),
         mag_var_east=parse_mag_var(row["MAG_VARN"], row["MAG_HEMIS"]),
         runways=runways,
+        helipads=helipads,
     )
 
 
@@ -311,7 +338,8 @@ def _load_runway(
     runway_row: dict[str, str], end_rows: list[dict[str, str]]
 ) -> Runway | None:
     """A Runway from its two ends, or None for a pseudo-runway (e.g. a helipad
-    pad listed in APT_RWY.csv) that lacks a second end in APT_RWY_END.csv."""
+    listed in APT_RWY.csv) that lacks a second end in APT_RWY_END.csv. A sea
+    lane is a runway whose ids end in ``W`` ("14W/32W")."""
     end_ids = runway_row["RWY_ID"].split("/")
     if len(end_rows) != 2 or {r["RWY_END_ID"] for r in end_rows} != set(end_ids):
         return None

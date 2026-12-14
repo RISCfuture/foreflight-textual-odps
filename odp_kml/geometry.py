@@ -504,7 +504,8 @@ def _draw_runway_group(ctx: _Context, runway_group: RunwayGroup) -> list[_Pen]:
         return []
     ctx.group = runway_group.runways
     pens = [
-        _start_runway(ctx, ctx.resolved.runways[name]) for name in runway_group.runways
+        _start_runway(ctx, ctx.resolved.runways[name], runway_group.legs)
+        for name in runway_group.runways
     ]
     for pen in pens:
         pen.group = runway_group.runways
@@ -706,8 +707,11 @@ def _departure_bearing(ctx: _Context, centre: Vec, leg: Leg) -> float:
     return bearing(centre, target)
 
 
-def _start_runway(ctx: _Context, start: RunwayStart) -> _Pen:
-    """Draw the straight climb from the DER to the turn-start point."""
+def _start_runway(ctx: _Context, start: RunwayStart, legs: tuple[Leg, ...]) -> _Pen:
+    """Draw the straight climb from the DER to the turn-start point; from a
+    helipad, set out from its center on the course of the first of `legs`."""
+    if start.course_true is None:
+        return _start_helipad(ctx, start, legs)
     climb = _runway_climb(start, ctx.params.default_gradient_ft_nm)
     der = ctx.plane.to_xy(start.der)
     pen = _Pen(
@@ -727,6 +731,31 @@ def _start_runway(ctx: _Context, start: RunwayStart) -> _Pen:
     ctx.polyline(f"{pen.name}: initial climb", Style.ROUTE, [der, turn_start])
     pen.straight_to(turn_start)
     return pen
+
+
+def _start_helipad(ctx: _Context, start: RunwayStart, legs: tuple[Leg, ...]) -> _Pen:
+    """A pen at the helipad's center, climbing from the pad, headed where the
+    first leg goes: a heading, or straight to a fix. Any other first leg
+    (a turn, "straight ahead") leaves a pad with no runway course on no
+    certain course."""
+    pad = ctx.plane.to_xy(start.der)
+    match legs[:1]:
+        case (ClimbHeading(heading=heading),):
+            course = ctx.heading_true(heading)
+        case (Direct(target=target),):
+            course = bearing(pad, ctx.xy(target.ident))
+        case _:
+            raise Degenerate("helipad departure on no certain course", repr(legs))
+    return _Pen(
+        ctx,
+        start.runway,
+        pad,
+        course,
+        0.0,
+        start.der_elevation_ft,
+        _runway_climb(start, ctx.params.default_gradient_ft_nm),
+        runways=(start.runway,),
+    )
 
 
 def _turn_start_nm(pen: _Pen) -> float:

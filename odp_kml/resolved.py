@@ -18,12 +18,13 @@ RADIAL_ALONG_AIRWAY_DEG = 2.0
 
 @dataclasses.dataclass(frozen=True)
 class RunwayStart:
-    """The departure end of one runway, as used by every construction."""
+    """The departure end of one runway or sea lane, as used by every
+    construction, or the center of a helipad, which has no `course_true`."""
 
     runway: str
     der: LatLon
     der_elevation_ft: float
-    course_true: float
+    course_true: float | None
     min_climb: ClimbGradient | None
 
 

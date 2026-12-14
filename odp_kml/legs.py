@@ -90,6 +90,8 @@ _TRACK_WORDS = frozenset({"bearing", "course"})
 _SENSES = frozenset({"cw", "ccw", "clockwise", "counter"})
 # A word of a navaid's name printed in mixed case: "Linden".
 _NAME_WORD = re.compile(r"[A-Z][a-z]+")
+# A helipad's designator: "C", "WHISKEY", "H1".
+_DESIGNATOR = re.compile(r"[A-Z][A-Z0-9]*")
 _NAVAID_TYPES = (
     (("vor", "/", "dme"), NavaidType.VOR_DME),
     (("vortac",), NavaidType.VORTAC),
@@ -246,9 +248,38 @@ class LegParser(TokenStream):
         return (
             token is not None
             and runway is not None
-            and token.lower in ("rwy", "rwys")
-            and runway.text[0].isdigit()
+            and (
+                (token.lower in ("rwy", "rwys") and runway.text[0].isdigit())
+                or self._peek_lane_or_pad()
+            )
             and "\n" in self._text[self._tokens[self._index - 1].end : token.start]
+        )
+
+    def _peek_lane_or_pad(self, offset: int = 0) -> bool:
+        """A header naming a sea lane ("Sea Lane 14,") or a helipad ("Helipad
+        C,", "East Helipad,") where others name a runway."""
+        return self._peek_sea_lane(offset) or self._peek_helipad(offset)
+
+    def _peek_sea_lane(self, offset: int = 0) -> bool:
+        number = self._token(offset + 2)
+        return (
+            any(self._peek("sea", lane, offset=offset) for lane in ("lane", "lanes"))
+            and number is not None
+            and number.text[0].isdigit()
+        )
+
+    def _peek_helipad(self, offset: int = 0) -> bool:
+        first, second = self._token(offset), self._token(offset + 1)
+        return (
+            first is not None
+            and second is not None
+            and any(self._peek(mark, offset=offset + 2) for mark in (",", ":"))
+            and (
+                (first.lower == "helipad" and bool(_DESIGNATOR.fullmatch(second.text)))
+                or (
+                    bool(_NAME_WORD.fullmatch(first.text)) and second.lower == "helipad"
+                )
+            )
         )
 
     def _append(self, legs: list[Leg], leg: Leg) -> None:

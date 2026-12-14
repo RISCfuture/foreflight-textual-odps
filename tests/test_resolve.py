@@ -150,6 +150,44 @@ class TestRunways:
             expected_shift_nm, rel=1e-3
         )
 
+    def test_runway_number_names_the_only_sea_lane_of_that_number(self):
+        lane = nasr.RunwayEnd("06W", LatLon(45.0, -70.0), 1500.0, 57, None, None)
+        reciprocal = nasr.RunwayEnd(
+            "24W", LatLon(45.01, -69.98), 1500.0, 237, None, None
+        )
+        airport = _airport(
+            "SPB",
+            LatLon(45.0, -70.0),
+            1500.0,
+            -16.0,
+            (nasr.Runway("06W/24W", 5000, (lane, reciprocal)),),
+        )
+        groups = (RunwayGroup(("6",), (Thence(),)), RunwayGroup(("24W",), (Thence(),)))
+
+        result = resolve(Procedure("SPB", None, groups, None, ()), airport, EMPTY_DATA)
+
+        assert result.runways["6"].der == reciprocal.position
+        assert result.runways["24W"].der == lane.position
+
+    def test_helipad_departs_from_the_pad_nasr_designates_as_the_text_does(
+        self, nasr_data
+    ):
+        airport = nasr_data.airports["TPH"]
+        pad = airport.helipad("H1")
+
+        def departing(name: str) -> Procedure:
+            return Procedure(
+                "TPH", None, (RunwayGroup((name,), (Thence(),)),), None, ()
+            )
+
+        start = resolve(departing("HELIPAD H1"), airport, nasr_data).runways[
+            "HELIPAD H1"
+        ]
+        assert (start.der, start.course_true) == (pad.position, None)
+        for unnamed in ("HELIPAD C", "EAST HELIPAD"):
+            with pytest.raises(ResolveError, match="helipad not found"):
+                resolve(departing(unnamed), airport, nasr_data)
+
 
 class TestNavaids:
     def test_tph_navaid_resolves_as_vortac_with_nasr_declination(self, nasr_data):

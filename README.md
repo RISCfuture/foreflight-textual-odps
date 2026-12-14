@@ -92,6 +92,15 @@ with certainty:
   the route ends without a stub. A VCOA that only proceeds on course
   draws just its circle, and the stub leaving it when the text names one
   direction.
+- Departures from a sea lane ("Sea Lane 14, climb on heading 140° ..."),
+  drawn as from a runway between NASR's ends for the water runway (`14W`,
+  `32W`); "Rwy 6" at a seaplane base with no runway 6 but sea lane 6 names
+  the sea lane. Departures from the center of a helipad the text names by
+  NASR's designator for it ("Helipad H1"), when the first leg is a heading
+  or a fix flown straight from the pad. A helipad named any other way
+  ("East Helipad", or "Helipad C" where NASR lists H1 to H5) names no pad
+  NASR places, so its route is not drawn and the "ODP NOT SHOWN" label
+  names it (`EAST HELIPAD`).
 - Alternative climbs for one runway that differ only in altitude and turn
   direction ("climb heading 167° to 2700 before turning right. Climb
   heading 167° to 3400 before turning left."), each drawn to its own stub.
@@ -277,6 +286,8 @@ used whenever the text does not otherwise constrain the geometry:
 | Display true airspeed | 150 kt |
 | Turn radius | 25° bank or standard rate, whichever is larger |
 | Turn start | 400 ft above the DER (departure end of runway) |
+| Sea lane | A runway between NASR's ends for the water runway (`14W`/`32W`) |
+| Helipad departure | From the pad's NASR position and elevation, on the first leg's heading or straight to its fix: no DER crossing height or turn start. A first leg that turns, or that has no heading or fix, is not drawn |
 | Climb gradient for altitude legs | Published minimum up to the altitude it is published to, 200 ft/NM above it or when none is published |
 | Climb naming no heading or route ("climb to 1200 before turning left") | Straight out along the runway's course while every earlier leg has held it; refused anywhere else |
 | Direct to a fix on the runway's course | Straight on from the turn start, with no turn, when the route so far runs within 0.01 NM of the line from the DER to the fix |
@@ -308,9 +319,10 @@ used whenever the text does not otherwise constrain the geometry:
 - FAA d-TPP Takeoff Minimums PDFs and metafile
   ([aeronav.faa.gov/d-tpp](https://aeronav.faa.gov/d-tpp/)) for the
   procedure text.
-- FAA NASR 28-day subscription CSV — APT (airports), NAV (navaids), FIX
-  (fixes), HPF (holding patterns), and AWY (airways) — for identifiers,
-  positions, magnetic variation, and airway MEAs.
+- FAA NASR 28-day subscription CSV — APT (airports, seaplane bases and
+  heliports, with their runways, sea lanes and helipads), NAV (navaids),
+  FIX (fixes), HPF (holding patterns), and AWY (airways) — for
+  identifiers, positions, magnetic variation, and airway MEAs.
 - FAA Orders 8260.3G (TERPS), 8260.19J and 8260.46K, and Instrument
   Flight Procedures Information Bulletin (IFP IB / IAC) 7, for the
   construction rules a textual ODP follows. The intercept-angle rule

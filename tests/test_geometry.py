@@ -186,6 +186,35 @@ def test_climb_heading_ends_where_gradient_reaches_altitude(gradient, end_nm):
     assert any(lbl.text == f"hdg {magnetic(0):03d}°" for lbl in labels(drawing))
 
 
+@pytest.mark.parametrize(
+    ("leg", "end"),
+    [
+        (ClimbHeading(magnetic(90), feet(7000)), (12.0, 3.0)),
+        (Direct(NavaidRef("VOR")), (2.0, 9.0)),
+        (ClimbingTurn(Turn.RIGHT, ClimbHeading(magnetic(90))), None),
+    ],
+)
+def test_helipad_departs_from_its_center_on_the_first_legs_course(leg, end):
+    pad = RunwayStart("HELIPAD H1", at(2.0, 3.0), 5000.0, None, None)
+    procedure = resolved(
+        group(leg, runways=("HELIPAD H1",)),
+        runways=(pad,),
+        points=(point("VOR", 2.0, 9.0),),
+    )
+
+    if end is None:
+        with pytest.raises(Degenerate, match="helipad departure on no certain"):
+            draw(procedure)
+        return
+    vertices = route_vertices(draw(procedure))
+    assert vertices[0] == pytest.approx((2.0, 3.0), abs=1e-6)
+    assert all(
+        x == pytest.approx(2.0, abs=1e-6) or y == pytest.approx(3.0, abs=1e-6)
+        for x, y in vertices
+    )
+    assert vertices[-1] == pytest.approx(end, abs=1e-6)
+
+
 def test_open_heading_and_speed_limit_are_labelled_beside_the_turn():
     speed = SpeedRestriction(200, "reaching 9000")
     leg = ClimbingTurn(Turn.RIGHT, ClimbHeading(magnetic(90), speed=speed))

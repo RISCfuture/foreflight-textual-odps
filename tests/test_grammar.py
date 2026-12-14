@@ -2314,6 +2314,14 @@ def test_parses_vcoa_for_all_runways(text):
             1400,
             id="approval before the runways",
         ),
+        pytest.param(
+            "All Sea Lanes, obtain ATC approval for VCOA when requesting IFR "
+            "clearance. Climb in visual conditions to cross Moosehead Aero Marine "
+            "seaplane base at or above 3800 before proceeding on course.",
+            (),
+            3800,
+            id="every sea lane, crossing the seaplane base",
+        ),
     ],
 )
 def test_parses_vcoa_section_wordings(text, runways, feet):
@@ -2535,6 +2543,25 @@ def test_in_part_keeps_the_runways_it_reads():
     assert unparsed == [(("6",), 'unmatched phrase "banana. rwy <n>"', False)]
     with pytest.raises(ParseError):
         parse_procedure(sections_of(text), airport="XXX")
+
+
+def test_sea_lanes_and_helipads_head_routes_as_runways_do():
+    text = (
+        "Sea Lane 14, climb on heading 150° to 5000 before proceeding on course.\n"
+        "Rwy 15, climb heading 150° to 5000 before proceeding on course. East "
+        "Helipad, climb heading 150° to 5000 before proceeding on course.\nHelipad "
+        "H1, from center of helipad, climb heading 150° to 5000 before proceeding on "
+        "course.\nHelipad C, from center of helipad, hover at 274 MSL/30 AGL, then "
+        "climb heading 150° to 5000 before proceeding on course."
+    )
+
+    procedure, unparsed = read_in_part(text)
+
+    assert procedure.runway_groups == tuple(
+        dataclasses.replace(HEADING_150, runways=(runways,))
+        for runways in ("14W", "15", "EAST HELIPAD", "HELIPAD H1")
+    )
+    assert unparsed == [(("HELIPAD C",), 'unmatched phrase "hover at <n> msl"', False)]
 
 
 @pytest.mark.parametrize(
