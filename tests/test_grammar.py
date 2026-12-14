@@ -14,6 +14,8 @@ from odp_kml.grammar import (
     parse_vcoa,
 )
 from odp_kml.procedure import (
+    Advisory,
+    AdvisoryKind,
     AirwayAlternatives,
     AirwayIntercept,
     AirwayLeg,
@@ -871,6 +873,13 @@ def test_parses_leg_shapes(text, groups, shared_tail):
                 "heading 167° to 3400 before turning left."
             ),
             "leg after proceeding on course",
+        ),
+        (
+            (
+                "Rwy 1, NA when R-5311 active and at night. Climb heading 010° to "
+                "5000 before proceeding on course."
+            ),
+            'unmatched phrase "na when r-<n> active"',
         ),
     ],
 )
@@ -2713,7 +2722,9 @@ ALL_RUNWAYS_VCOA = (
 @pytest.mark.parametrize(
     "text",
     [
-        pytest.param(f"{ROUTE_1}\nVCOA NA at night.", id="after the last runway"),
+        pytest.param(
+            f"{ROUTE_1}\nVCOA NA when tower closed.", id="after the last runway"
+        ),
         pytest.param(
             f"{ROUTE_1} NOTE: VCOA NA when tower closed.\n{ROUTE_19}",
             id="after a runway's route",
@@ -2863,3 +2874,97 @@ def test_unreadable_trailing_sentence_withholds_heading_ranges_too():
     procedure, unparsed = read_in_part(text)
 
     assert (procedure.runway_groups, [r for r, _, _ in unparsed]) == ((), [("2",)])
+
+
+TAIL_TO_ABC = (
+    "Rwy 1, climb direct ABC VORTAC, thence...\n...continue climb in ABC VORTAC "
+    "holding pattern (hold N, right turns, 180° inbound) to cross ABC VORTAC at or "
+    "above 5000 before proceeding on course."
+)
+
+
+@pytest.mark.parametrize(
+    ("departure_procedure", "vcoa", "advisory"),
+    [
+        pytest.param(
+            "CAUTION: Uncontrolled airspace below 700 AGL within 4 NM of Test "
+            f"airport.\n{ROUTE_1}",
+            None,
+            Advisory(
+                AdvisoryKind.UNCONTROLLED_AIRSPACE,
+                (),
+                "CAUTION: Uncontrolled airspace below 700 AGL within 4 NM of Test "
+                "airport.",
+            ),
+            id="before the first runway, for every departure",
+        ),
+        pytest.param(
+            "Rwy 1, NA when R-3602B active. Climb heading 010° to 5000 before "
+            "proceeding on course.",
+            None,
+            Advisory(
+                AdvisoryKind.NA_WHEN_RESTRICTED_AREA_ACTIVE,
+                ("1",),
+                "NA when R-3602B active.",
+            ),
+            id="under a runway header, for its runways",
+        ),
+        pytest.param(
+            "Rwys 7, 25, departure NA at night. For climb in visual conditions: "
+            "cross Test airport at or above 2300 MSL before proceeding on course.",
+            None,
+            Advisory(AdvisoryKind.NA_AT_NIGHT, ("7", "25"), "departure NA at night."),
+            id="not available at night, never a runway given no route",
+        ),
+        pytest.param(
+            "Rwy 1, climb heading 010° to 5000 before proceeding westbound (RADAR "
+            "required).",
+            None,
+            Advisory(AdvisoryKind.RADAR_REQUIRED, ("1",), "(RADAR required)."),
+            id="closing a route's sentence",
+        ),
+        pytest.param(
+            f"{TAIL_TO_ABC} Pilots shall notify ABC Tower or Test Center prior to "
+            "flying this departure procedure.",
+            None,
+            Advisory(
+                AdvisoryKind.NOTIFY_ATC,
+                (),
+                "Pilots shall notify ABC Tower or Test Center prior to flying this "
+                "departure procedure.",
+            ),
+            id="after the shared tail",
+        ),
+        pytest.param(
+            ROUTE_1,
+            f"{ALL_RUNWAYS_VCOA}\nNOTE: VCOA NA at night.",
+            Advisory(AdvisoryKind.VCOA_NA_AT_NIGHT, (), "NOTE: VCOA NA at night."),
+            id="in the VCOA section",
+        ),
+        pytest.param(
+            "Rwy 7, for climb in visual conditions: cross Test airport at or above "
+            "2300 before proceeding on course. Remain within 3 NM of Test airport "
+            "during climb in visual conditions.",
+            None,
+            Advisory(
+                AdvisoryKind.VCOA_REMAIN_WITHIN,
+                ("7",),
+                "Remain within 3 NM of Test airport during climb in visual conditions.",
+            ),
+            id="after a visual climb, for its runways",
+        ),
+    ],
+)
+def test_advisory_sentence_changes_no_route(departure_procedure, vcoa, advisory):
+    procedure = parse_procedure(sections_of(departure_procedure, vcoa), airport="XXX")
+    unadvised = parse_procedure(
+        sections_of(
+            *(
+                text and text.replace(advisory.text, "")
+                for text in (departure_procedure, vcoa)
+            )
+        ),
+        airport="XXX",
+    )
+
+    assert procedure == dataclasses.replace(unadvised, advisories=(advisory,))

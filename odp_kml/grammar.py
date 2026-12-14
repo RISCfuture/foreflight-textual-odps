@@ -20,6 +20,7 @@ from .legs import (
     FIX_LENGTH,
     HEADER_LEG_WORDS,
     NAVAID_TYPE_WORDS,
+    RADAR_REQUIRED,
     RANGE_ALTERNATIVES,
     VISUAL_CLIMB,
     LegParser,
@@ -29,6 +30,8 @@ from .legs import (
 from .minimums import visual_climb_runways
 from .normalize import normalize
 from .procedure import (
+    Advisory,
+    AdvisoryKind,
     Altitude,
     AtFix,
     ClimbHeading,
@@ -107,7 +110,14 @@ def _parse_departure_procedure(
     vcoa, refused = _vcoa_with_minimums(parser.inline_vcoa, with_minimum)
     if refused and not in_part:
         raise refused[0].error
-    procedure = Procedure(airport, amendment, runway_groups, shared_tail, vcoa=vcoa)
+    procedure = Procedure(
+        airport,
+        amendment,
+        runway_groups,
+        shared_tail,
+        vcoa=vcoa,
+        advisories=tuple(parser.advisories),
+    )
     return _carry_radial_senses(procedure), [*parser.unparsed, *refused]
 
 
@@ -136,7 +146,16 @@ def parse_vcoa(
     without an ident resolves only through it. Raises `ParseError` unless
     every token is consumed by a grammar rule.
     """
-    return _Parser(text, known_navaids).vcoa()
+    vcoa, _ = _vcoa_section(text, known_navaids)
+    return vcoa
+
+
+def _vcoa_section(
+    text: str, known_navaids: Mapping[str, NavaidRef] | None
+) -> tuple[tuple[VcoaGroup, ...], tuple[Advisory, ...]]:
+    """`parse_vcoa`, with the advisories the section reads."""
+    parser = _Parser(text, known_navaids)
+    return parser.vcoa(), tuple(parser.advisories)
 
 
 def parse_procedure(sections: Sections, *, airport: str) -> Procedure:
@@ -182,7 +201,7 @@ def _both_sections(
         return procedure, unparsed
     known = _named_navaids(procedure)
     try:
-        vcoa = parse_vcoa(normalize(sections.vcoa), known_navaids=known)
+        vcoa, advisories = _vcoa_section(normalize(sections.vcoa), known)
     except ParseError as error:
         if not in_part:
             raise
@@ -195,7 +214,11 @@ def _both_sections(
     refused = [*unjoined, *refused]
     if refused and not in_part:
         raise refused[0].error
-    procedure = dataclasses.replace(procedure, vcoa=procedure.vcoa + added)
+    procedure = dataclasses.replace(
+        procedure,
+        vcoa=procedure.vcoa + added,
+        advisories=procedure.advisories + advisories,
+    )
     return _carry_radial_senses(procedure), [*unparsed, *refused]
 
 
@@ -358,6 +381,8 @@ _DP_NAME_MAX_TOKENS = 8
 _AIRPORT_NAME_CONNECTORS = frozenset({"and", "at", "du", "or"})
 _DEPARTURE_WORDS = ("departure", "departures")
 _NA_REASONS = ("obstacles", "atc", "terrain", "environmental")
+# Restricted areas carry four digits ("R-5311"), radials three ("R-072").
+_RESTRICTED_AREA = re.compile(r"R-\d{4}")
 
 
 class _Parser(LegParser):
@@ -378,6 +403,7 @@ class _Parser(LegParser):
         self._tail_vcoa: VcoaGroup | None = None
         self._in_part = in_part
         self.unparsed: list[Unparsed] = []
+        self.advisories: list[Advisory] = []
         self._continuations: set[str] = set()
         self._unrouted: set[str] = set()
         self._header_runways: tuple[str, ...] | None = None
@@ -412,6 +438,7 @@ class _Parser(LegParser):
         tail_error = None
         while not self._at_end():
             start, kept, inline = self._index, len(groups), len(self._inline_vcoa)
+            advised = len(self.advisories)
             try:
                 if self._statement():
                     continue
@@ -446,6 +473,7 @@ class _Parser(LegParser):
                 stopped = self._index
                 del groups[kept:]
                 del self._inline_vcoa[inline:]
+                del self.advisories[advised:]
                 if self._starts_shared_tail_at(start):
                     tail_error = error
                     if self._names_all_aircraft_at(start):
@@ -776,7 +804,7 @@ class _Parser(LegParser):
         )
 
     def _runway_groups(self) -> list[RunwayGroup]:
-        """runway-group := runway-header [equipment] (not-available
+        """runway-group := runway-header [equipment] [restriction] (not-available
                            | unrouted | diverse-range
                            | graphic-dp | vcoa-only | [diverse-lead-in] legs
                              range-alternative* turn-alternative*
@@ -797,6 +825,7 @@ class _Parser(LegParser):
         runways = self._runway_header()
         self._header_runways = runways
         self._equipment_note()
+        self._restriction(runways)
         if self._not_available():
             return [RunwayGroup(runways, ())]
         if self._departs_without_route():
@@ -1487,13 +1516,182 @@ class _Parser(LegParser):
         return False
 
     def _statement(self) -> bool:
-        """statement := "DME required." | diverse-na
+        """statement := "DME required." | diverse-na | advisory | remain-within
 
         A sentence naming no runway that changes nothing drawn: an equipment
-        requirement, or that no runway has a diverse departure (only the
-        routes the runway groups give may be flown).
+        requirement, that no runway has a diverse departure (only the routes
+        the runway groups give may be flown), or an advisory.
         """
-        return self._accept("dme", "required", ".") or self._diverse_departures_na()
+        return (
+            self._accept("dme", "required", ".")
+            or self._diverse_departures_na()
+            or self._advisory(self._statement_runways())
+            or self._remain_within()
+        )
+
+    def _statement_runways(self) -> tuple[str, ...]:
+        """The runways of the header a sentence here is written under: none
+        for one on a line of its own, which concerns every departure."""
+        if self._index == 0 or self._starts_line() or not self._header_runways:
+            return ()
+        return self._header_runways
+
+    def _advisory(self, runways: tuple[str, ...]) -> bool:
+        """advisory := uncontrolled-airspace | vcoa-na-at-night | tacan-only
+                     | notify-pilots | radar-required
+
+        One of a closed list of whole sentences, each changing no route: kept
+        for `runways`. Whether there was one.
+        """
+        start = self._index
+        rules = (
+            (self._uncontrolled_airspace, AdvisoryKind.UNCONTROLLED_AIRSPACE),
+            (self._vcoa_na_at_night, AdvisoryKind.VCOA_NA_AT_NIGHT),
+            (self._tacan_only, AdvisoryKind.NA_FOR_TACAN_ONLY),
+            (self._notify_pilots, AdvisoryKind.NOTIFY_ATC),
+            (self._radar_required, AdvisoryKind.RADAR_REQUIRED),
+        )
+        kind = next((kind for rule, kind in rules if rule()), None)
+        if kind is not None:
+            self._keep_advisory(kind, runways, start)
+        return kind is not None
+
+    def _keep_advisory(
+        self, kind: AdvisoryKind, runways: tuple[str, ...], start: int
+    ) -> None:
+        text = self._slice_from(self._tokens[start].start)
+        self.advisories.append(Advisory(kind, runways, text))
+
+    def _uncontrolled_airspace(self) -> bool:
+        """uncontrolled-airspace := "CAUTION: Uncontrolled airspace below" nnnn
+        "AGL within" n "NM of" airport-name "." """
+        if not self._accept("caution", ":", "uncontrolled", "airspace", "below"):
+            return False
+        self._integer()
+        self._expect("agl", "within")
+        self._number()
+        self._expect("nm", "of")
+        self._airport_name()
+        self._expect(".")
+        return True
+
+    def _vcoa_na_at_night(self) -> bool:
+        """vcoa-na-at-night := ["NOTE:"] "VCOA NA at night." """
+        start = self._index
+        self._accept("note", ":")
+        if self._accept("vcoa", "na", "at", "night", "."):
+            return True
+        self._index = start
+        return False
+
+    def _tacan_only(self) -> bool:
+        """tacan-only := "Procedure NA for TACAN-only equipped aircraft." """
+        return self._accept(
+            "procedure", "na", "for", "tacan", "-", "only", "equipped", "aircraft", "."
+        )
+
+    def _notify_pilots(self) -> bool:
+        """notify-pilots := "Pilots shall notify" facility ("or" facility)*
+        "prior to flying this departure procedure."
+
+        facility := Capitalized-word+, e.g. "SAF Air Traffic Control Tower".
+        """
+        if not self._accept("pilots", "shall", "notify"):
+            return False
+        self._facility()
+        while self._accept("or"):
+            self._facility()
+        self._expect("prior", "to", "flying", "this", "departure", "procedure", ".")
+        return True
+
+    def _facility(self) -> None:
+        start = self._index
+        while (
+            (token := self._token()) is not None
+            and token.text[0].isupper()
+            and token.lower != "or"
+        ):
+            self._index += 1
+        if self._index == start:
+            raise self._unmatched()
+
+    def _radar_required(self) -> bool:
+        """radar-required := "(RADAR required)." closing a route's sentence."""
+        return (
+            self._index > 0
+            and not self._follows_period()
+            and self._accept(*RADAR_REQUIRED, ".")
+        )
+
+    def _remain_within(self) -> bool:
+        """remain-within := "Remain within" n "NM of" airport-name "during climb
+        in visual conditions.", straight after a visual climb over the airport
+        and on its line: kept as an advisory for its runways. The visual climb
+        is drawn around the airport whatever the distance."""
+        if not (
+            self._peek("remain", "within")
+            and self._inline_vcoa
+            and self._follows_visual_climb()
+            and not self._starts_line()
+            and self._inline_vcoa[-1].cross is None
+        ):
+            return False
+        start = self._index
+        self._expect("remain", "within")
+        self._number()
+        self._expect("nm", "of")
+        self._airport_name()
+        self._expect("during", *VISUAL_CLIMB[1:], ".")
+        runways = self._inline_vcoa[-1].runways
+        self._keep_advisory(AdvisoryKind.VCOA_REMAIN_WITHIN, runways, start)
+        return True
+
+    def _restriction(self, runways: tuple[str, ...]) -> None:
+        """restriction := [departure-word] "NA" ("at night" | "when"
+        restricted-area "active") ".", after a runway header
+
+        restricted-area := "R-" nnnn [letter], e.g. ``R-3602B``
+
+        When the runways' departure is not available, kept as an advisory for
+        them: the route or visual climb after it is still theirs, so they are
+        not taken as given no route. One followed by nothing for them is
+        refused.
+        """
+        start = self._index
+        self._accept_any(*_DEPARTURE_WORDS)
+        if self._accept("na", "at", "night", "."):
+            kind = AdvisoryKind.NA_AT_NIGHT
+        elif (
+            self._accept("na", "when")
+            and self._restricted_area()
+            and self._accept("active", ".")
+        ):
+            kind = AdvisoryKind.NA_WHEN_RESTRICTED_AREA_ACTIVE
+        else:
+            self._index = start
+            return
+        if self._at_end() or self._peek_runway_header_line():
+            raise ParseError(
+                "runway restriction without a route",
+                self._slice_from(self._tokens[start].start),
+                self._tokens[start].start,
+            )
+        self._keep_advisory(kind, runways, start)
+
+    def _restricted_area(self) -> bool:
+        token = self._token()
+        if token is None or not _RESTRICTED_AREA.fullmatch(token.text):
+            return False
+        self._index += 1
+        letter = self._token()
+        if (
+            letter is not None
+            and letter.start == token.end
+            and len(letter.text) == 1
+            and letter.text.isupper()
+        ):
+            self._index += 1
+        return True
 
     def _starts_shared_tail(self) -> bool:
         return (
@@ -1515,7 +1713,7 @@ class _Parser(LegParser):
 
     def _shared_tail(self, groups: list[RunwayGroup]) -> tuple[tuple[Leg, ...], bool]:
         """shared-tail := ("..." ["thence"] [all-aircraft] | all-aircraft | ↓)
-                       legs [tail-vcoa]
+                       legs [tail-vcoa] advisory*
 
         all-aircraft := "All aircraft" ["," | ":"]
 
@@ -1563,6 +1761,8 @@ class _Parser(LegParser):
             self._tail_vcoa = self._inline_visual_climb(
                 self._with_visual_climb_minimum(_runways_of(entering))
             )
+        while self._advisory(()):
+            pass
         return legs, for_all
 
     def _with_visual_climb_minimum(self, runways: tuple[str, ...]) -> tuple[str, ...]:
@@ -1629,7 +1829,7 @@ class _Parser(LegParser):
     # --- VCOA --------------------------------------------------------------
 
     def vcoa(self) -> tuple[VcoaGroup, ...]:
-        """vcoa := (vcoa-group continuation* [speed-sentence])+
+        """vcoa := (vcoa-group continuation* [speed-sentence] | advisory)+
 
         A sentence going on with a group's route ("... to DSD VORTAC.
         Continue climb in DSD holding pattern ...") belongs to that group
@@ -1642,7 +1842,10 @@ class _Parser(LegParser):
         self._vcoa_section = True
         groups = []
         while not self._at_end():
+            if self._advisory(self._statement_runways()):
+                continue
             group = self._vcoa_group()
+            self._header_runways = group.runways
             while self._peek_continuation() and (
                 not groups or self._later_runway_header()
             ):

@@ -443,15 +443,51 @@ class VcoaGroup:
     speed: SpeedRestriction | None = None
 
 
+class AdvisoryKind(StrEnum):
+    """The closed list of sentences that say when, or for which aircraft, a
+    departure may be flown, or what to heed while flying it, without changing
+    any route."""
+
+    NA_AT_NIGHT = "na_at_night"
+    NA_WHEN_RESTRICTED_AREA_ACTIVE = "na_when_restricted_area_active"
+    VCOA_NA_AT_NIGHT = "vcoa_na_at_night"
+    NA_FOR_TACAN_ONLY = "na_for_tacan_only"
+    RADAR_REQUIRED = "radar_required"
+    NOTIFY_ATC = "notify_atc"
+    UNCONTROLLED_AIRSPACE = "uncontrolled_airspace"
+    VCOA_REMAIN_WITHIN = "vcoa_remain_within"
+
+
+@dataclasses.dataclass(frozen=True)
+class Advisory:
+    """A sentence of the closed list `AdvisoryKind` names, e.g. "Rwy 5,
+    departure NA at night." or "Procedure NA for TACAN-only equipped
+    aircraft.", which changes nothing drawn.
+
+    `runways` are those of the runway header it is written under; empty for
+    one on a line of its own or in the shared tail, which concerns every
+    departure. `text` is the sentence as printed.
+    """
+
+    kind: AdvisoryKind
+    runways: tuple[str, ...]
+    text: str
+
+
 @dataclasses.dataclass(frozen=True)
 class Procedure:
-    """A complete textual obstacle departure procedure for one airport."""
+    """A complete textual obstacle departure procedure for one airport.
+
+    `advisories` are the sentences read that change no route, in text order,
+    the DEPARTURE PROCEDURE section's before the VCOA section's.
+    """
 
     airport: str
     amendment: str | None
     runway_groups: tuple[RunwayGroup, ...]
     shared_tail: tuple[Leg, ...] | None
     vcoa: tuple[VcoaGroup, ...]
+    advisories: tuple[Advisory, ...] = ()
 
     @property
     def graphic_only(self) -> bool:

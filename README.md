@@ -202,15 +202,32 @@ speed limit sentence after the last of several routes ("... before
 proceeding on course. Do not exceed 150 KIAS until reaching 1700
 MSL."): it limits the last route whether it is meant for that route or
 for all, so that route is drawn with it and the others, which it may
-limit too, are not. Anything less certain is never drawn; it becomes a
-`Finding` instead, listed in
-`report.md` on the release for that cycle and filed as a GitHub issue,
-grouped by failure signature so one recurring problem across airports and
-cycles produces one issue. A signature seen at a single airport has no
-issue of its own: all of them share one "Single-airport findings" digest
-issue, with a section per signature, and a signature that reaches a second
-airport moves out into its own issue. Coverage improves cycle by cycle as
-those findings get fixed.
+limit too, are not.
+
+Some sentences change no route: they say when, or for which aircraft, a
+departure may be flown, or what to heed while flying it. A closed list of
+them is read, each as a whole sentence, for the runways of the header it
+is written under (or, on a line of its own or in the shared tail, for
+every departure), and withholds nothing: "departure NA at night" or "NA
+when R-5311 active" straight after a runway header, which leaves the
+route or visual climb after it drawn and never takes the runway as given
+no route; "(RADAR required)" closing a route's sentence; "Procedure NA
+for TACAN-only equipped aircraft."; "Pilots shall notify … prior to
+flying this departure procedure."; "CAUTION: Uncontrolled airspace below
+700 AGL within 4 NM of … airport."; "VCOA NA at night."; and, straight
+after a visual climb over the airport, "Remain within 3 NM of … during
+climb in visual conditions." A condition that decides which route is
+flown ("When tethered balloon … is flying:") is not on the list, nor is
+"Departures authorized for military rotorcraft only."
+
+Anything less certain is never drawn; it becomes a `Finding` instead,
+listed in `report.md` on the release for that cycle and filed as a
+GitHub issue, grouped by failure signature so one recurring problem
+across airports and cycles produces one issue. A signature seen at a
+single airport has no issue of its own: all of them share one
+"Single-airport findings" digest issue, with a section per signature,
+and a signature that reaches a second airport moves out into its own
+issue. Coverage improves cycle by cycle as those findings get fixed.
 
 Certainty is judged one runway route at a time: each runway's route,
 together with the shared tail it continues into, and each VCOA. When some

@@ -98,6 +98,7 @@ NAVAID_TYPE_WORDS = frozenset(words[0] for words, _ in _NAVAID_TYPES)
 # Every word of a navaid type: "VOR", "/", "DME", ...
 _NAVAID_WORDS = frozenset(word for words, _ in _NAVAID_TYPES for word in words)
 VISUAL_CLIMB = ("for", "climb", "in", "visual", "conditions")
+RADAR_REQUIRED = ("(", "radar", "required", ")")
 # Leg words, printed in lowercase, that continue a sentence without a separator.
 _UNSEPARATED_LEG_WORDS = frozenset({"climb", "climbing"})
 ENROUTE_MINIMUMS = frozenset({"mea", "mca", "moca"})
@@ -141,8 +142,9 @@ class LegParser(TokenStream):
                    ("." | thence | ↓)
 
         ↓: the legs also end, unconsumed, where an inline VCOA alternative
-        ("..., or for climb in visual conditions") begins, and where the text
-        ends right after a "before ..." clause that lacks its period. Tracks
+        ("..., or for climb in visual conditions") begins, where "(RADAR
+        required)." closes their sentence, and where the text ends right after
+        a "before ..." clause that lacks its period. Tracks
         the fix each leg ends at, for a hold that names none. A speed limit
         after "before proceeding on course" limits the last leg flown; with no
         leg flown before it, the legs end before the limit, which a visual
@@ -162,6 +164,7 @@ class LegParser(TokenStream):
                 or self._peek_range_alternative(legs)
                 or self._accept(".")
                 or self._ends_on_course_unpunctuated(legs)
+                or (legs and self._peek(*RADAR_REQUIRED, "."))
             ):
                 return tuple(legs)
             elif self._thence():
