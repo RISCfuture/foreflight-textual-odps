@@ -18,6 +18,7 @@ from odp_kml.procedure import (
     ClimbInHold,
     Compass8,
     CrossAt,
+    CrossRadial,
     Direct,
     Dme,
     EnrouteAltitude,
@@ -1030,10 +1031,33 @@ def test_visual_climb_crossing_a_navaid_reads_on_past_the_crossing():
         dva=None,
     )
 
-    with pytest.raises(ParseError) as error:
-        parse_procedure(sections, airport="XXX")
+    (group,) = parse_procedure(sections, airport="XXX").vcoa
 
-    assert error.value.signature == 'unmatched phrase "on <id> r-<n> to"'
+    bqz = NavaidRef("BQZ")
+    assert group.cross == NavaidRef("BQZ", NavaidType.VOR_DME)
+    assert group.then == (
+        Radial(
+            bqz,
+            172,
+            None,
+            until=Dme(bqz, 11.35, FixRef("SBURG")),
+            altitude=to(14000),
+        ),
+        ClimbInHold(
+            FixRef("SBURG"),
+            HoldSpec(Compass8.S, Turn.RIGHT, 352),
+            to(14000),
+        ),
+    )
+
+
+def navaid(ident: str, type_: NavaidType | None = None) -> NavaidRef:
+    return NavaidRef(ident, type_)
+
+
+ILA = navaid("ILA", NavaidType.VORTAC)
+SJC = navaid("SJC", NavaidType.VOR_DME)
+FAI = navaid("FAI")
 
 
 @pytest.mark.parametrize(
@@ -1146,3 +1170,211 @@ def test_visual_climb_continues_climbing_on_a_heading_and_radial():
         outbound=False,
         until=AtFix(NavaidRef("EED", NavaidType.VORTAC)),
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "legs"),
+    [
+        pytest.param(
+            "Rwys 2, 31, climbing left turn to 5000 on heading 200° direct ILA "
+            "VORTAC before proceeding on course.",
+            (
+                ClimbingTurn(Turn.LEFT, ClimbHeading(200, to(5000))),
+                Direct(ILA),
+                ProceedOnCourse(),
+            ),
+            id="direct after a heading climbed to an altitude",
+        ),
+        pytest.param(
+            "Rwy 31, climb heading 307° and via SJC R-121 direct SJC VOR/DME to "
+            "6000 before proceeding on course.",
+            (
+                ClimbHeading(307),
+                Radial(
+                    navaid("SJC"),
+                    121,
+                    outbound=False,
+                    until=AtFix(SJC),
+                    altitude=to(6000),
+                ),
+                ProceedOnCourse(),
+            ),
+            id="radial direct its own navaid",
+        ),
+        pytest.param(
+            "Rwy 4, climbing left turn intercept PMD VORTAC R-298 to cross FISCH "
+            "INT at or above MEA/MCA for route, if not at MEA/ MCA continue climb "
+            "in FISCH INT holding pattern (hold southeast, left turns, 298° "
+            "inbound) to 6500.",
+            (
+                ClimbingTurn(
+                    Turn.LEFT,
+                    Radial(
+                        navaid("PMD", NavaidType.VORTAC),
+                        298,
+                        outbound=None,
+                        until=AtFix(FixRef("FISCH")),
+                        intercept=True,
+                    ),
+                ),
+                CrossAt(
+                    FixRef("FISCH"),
+                    EnrouteAltitude(
+                        ("MEA", "MCA"),
+                        AltitudeKind.AT_OR_ABOVE,
+                        "at or above MEA/MCA for route",
+                    ),
+                ),
+                ClimbInHold(
+                    FixRef("FISCH"), HoldSpec(Compass8.SE, Turn.LEFT, 298), to(6500)
+                ),
+            ),
+            id="intercept with no to, hold if not at the minimum",
+        ),
+        pytest.param(
+            "Rwy 7, climbing right turn via hdg 186° and FAI VORTAC R-090 to 5000 "
+            "direct FAI (hold south, right turn, 348° inbound) continue climb in "
+            "hold to 5000.",
+            (
+                ClimbingTurn(
+                    Turn.RIGHT,
+                    HeadingAndRadial(
+                        186,
+                        navaid("FAI", NavaidType.VORTAC),
+                        90,
+                        outbound=None,
+                        until=to(5000),
+                    ),
+                ),
+                Direct(FAI),
+                ClimbInHold(FAI, HoldSpec(Compass8.S, Turn.RIGHT, 348), to(5000)),
+            ),
+            id="hold announced after a direct",
+        ),
+        pytest.param(
+            "Rwy 35, climb heading 355° to 9000, then continue climb to 12000 on "
+            "LKT R-042 to LKT VOR/DME.",
+            (
+                ClimbHeading(355, to(9000)),
+                Radial(
+                    navaid("LKT"),
+                    42,
+                    outbound=False,
+                    until=AtFix(navaid("LKT", NavaidType.VOR_DME)),
+                    altitude=to(12000),
+                ),
+            ),
+            id="continue climb to an altitude on a radial",
+        ),
+        pytest.param(
+            "Rwy 18, climb heading 185° to 9200 then left turn to intercept BCE "
+            "VORTAC R-274, continue climb to 12000 to BCE VORTAC.",
+            (
+                ClimbHeading(185, to(9200)),
+                ClimbingTurn(
+                    Turn.LEFT,
+                    Radial(
+                        navaid("BCE", NavaidType.VORTAC),
+                        274,
+                        outbound=False,
+                        until=AtFix(navaid("BCE", NavaidType.VORTAC)),
+                        altitude=to(12000),
+                        intercept=True,
+                    ),
+                ),
+            ),
+            id="radial ended by a continued climb to its own navaid",
+        ),
+        pytest.param(
+            "Rwy 35, climb heading 347° to 2200 then climbing right turn heading "
+            "173° to MCG R-104 before proceeding on course.",
+            (
+                ClimbHeading(347, to(2200)),
+                ClimbingTurn(
+                    Turn.RIGHT,
+                    HeadingAndRadial(173, navaid("MCG"), 104, outbound=None),
+                ),
+                ProceedOnCourse(),
+            ),
+            id="heading to a radial",
+        ),
+    ],
+)
+def test_navaid_wordings_read_as_their_legs(text, legs):
+    ((group, *_),) = (legs_of(text),)
+    assert group.legs == legs
+
+
+def test_hold_names_its_navaid_after_its_altitude():
+    text = "Rwy 3, climb direct OAB VOR/DME. Continue climb in holding to 10000 at OAB VOR/DME (northwest, left turn, 118° inbound) before proceeding on course."
+
+    (group,) = legs_of(text)
+
+    assert group.legs[-2] == ClimbInHold(
+        navaid("OAB", NavaidType.VOR_DME),
+        HoldSpec(Compass8.NW, Turn.LEFT, 118),
+        to(10000),
+    )
+
+
+def test_hold_at_a_fix_may_restate_its_distance():
+    text = (
+        "Rwy 25, climbing left turn on heading 078° and TAL VOR/DME R-081 to "
+        "SATUE, thence...\n...continue climb in SATUE/12.00 DME holding pattern "
+        "(hold east, left turn, 261° inbound) to 4000."
+    )
+
+    procedure = parse_departure_procedure(
+        normalize(text), airport="XXX", amendment=None
+    )
+
+    assert procedure.shared_tail[0].fix == FixRef("SATUE")
+
+
+def test_second_radial_ends_the_first_where_it_is_crossed():
+    text = (
+        "Rwy 7, climbing right turn heading 252°, thence...\n...on TED VOR/DME "
+        "R-210 and ENA VOR/DME R-028 to ENA VOR/DME before proceeding on course."
+    )
+
+    procedure = parse_departure_procedure(
+        normalize(text), airport="XXX", amendment=None
+    )
+
+    ena = navaid("ENA", NavaidType.VOR_DME)
+    assert procedure.shared_tail[:2] == (
+        Radial(
+            navaid("TED", NavaidType.VOR_DME),
+            210,
+            None,
+            until=CrossRadial(ena, 28),
+        ),
+        Radial(ena, 28, outbound=False, until=AtFix(ena)),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        (
+            "Rwy 5, climb via runway heading and VXV VORTAC R-231 northeast bound "
+            "to 3100 before turning."
+        ),
+        (
+            "Rwy 23, climb runway heading to intercept TFD R-090, then via R-090 "
+            "to TFD VORTAC before proceeding on course."
+        ),
+        (
+            "Rwy 14, climb on heading 141° to 5000 and SNS R-355 to SNS VORTAC "
+            "before proceeding on course."
+        ),
+        (
+            "Rwy 9, climb via heading 088° to 4000, then climbing left turn via "
+            "heading 330° and JLI VORTAC R-263/OCN VORTAC R-083 to ROBNN INT "
+            "before proceeding on course."
+        ),
+    ],
+)
+def test_radial_wording_that_names_two_courses_or_no_heading_is_refused(text):
+    with pytest.raises(ParseError):
+        legs_of(text)

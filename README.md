@@ -44,44 +44,47 @@ with certainty:
   reaches ("climb direct BAM VORTAC") flies straight on to it.
 - Radial intercepts and tracking to an altitude, fix, DME distance, or the
   navaid; an altitude climbed to on the way to a fix ("to 3000 via FSM
-  R-064 to FSM VORTAC", "R-242 to SAC VORTAC to 2000", or on a turn
-  direct: "climbing right turn to 7000 direct RAP VORTAC") is labelled
-  where the leg ends. One before "direct" on a plain climb ("climb to 7000
-  direct IDA VOR/DME") may be reached before the climb turns toward the
-  fix, so that route is not drawn. A radial leg to an altitude the
-  schematic climb would reach only beyond the fix the route flies to next
-  along that radial (a hold there, or the radial flown on to a fix:
-  "intercept CVV R-247 to 5400... proceed on CVV R-247 to JIGEB") ends at
-  that fix. A shared tail along a radial printed without "inbound" or
-  "outbound" goes on the way every route into it already tracks the
-  radial, when its end lies ahead of each. A route that turns onto a
-  radial's course beside the radial ("climbing right turn to 3000 via FSM
-  R-064") joins it from within 0.5 NM or within half-scale deflection of
-  it (5° as seen from the navaid, at most 2 NM); a runway's route whose
-  printed heading runs within 15° of its radial ("heading 164° and FFU
-  R-341") joins it from within half-scale. More than 0.5 NM off, the route
-  converges on the radial at 20°; any farther off, it is not drawn. A
-  heading printed with no terminator is held until the radial that follows
-  it is intercepted ("heading 170°, thence ... on RZS R-185"). A turn to
-  intercept a radial with no heading printed ("climbing left turn to
-  intercept PUB R-274") turns the published way onto a schematic,
+  R-064 to FSM VORTAC", "R-242 to SAC VORTAC to 2000", or on a turn direct:
+  "climbing right turn to 7000 direct RAP VORTAC") is labelled where the
+  leg ends. One before "direct" on a plain climb ("climb to 7000 direct IDA
+  VOR/DME") may be reached before the climb turns toward the fix, so that
+  route is not drawn. A radial ended by a second navaid's ("on TED VOR/DME
+  R-210 and ENA VOR/DME R-028 to ENA VOR/DME") is flown until the second
+  radial is crossed, then the second to its navaid. A heading climbed to an
+  altitude, then "direct" to a navaid ("climbing left turn to 5000 on
+  heading 200° direct ILA VORTAC"), is flown to that altitude first. A
+  radial leg to an altitude the schematic climb would reach only beyond the
+  fix the route flies to next along that radial (a hold there, or the
+  radial flown on to a fix: "intercept CVV R-247 to 5400... proceed on CVV
+  R-247 to JIGEB") ends at that fix. A shared tail along a radial printed
+  without "inbound" or "outbound" goes on the way every route into it
+  already tracks the radial, when its end lies ahead of each. A route that
+  turns onto a radial's course beside the radial ("climbing right turn to
+  3000 via FSM R-064") joins it from within 0.5 NM or within half-scale
+  deflection of it (5° as seen from the navaid, at most 2 NM); a runway's
+  route whose printed heading runs within 15° of its radial ("heading 164°
+  and FFU R-341") joins it from within half-scale. More than 0.5 NM off,
+  the route converges on the radial at 20°; any farther off, it is not
+  drawn. A heading printed with no terminator is held until the radial that
+  follows it is intercepted ("heading 170°, thence ... on RZS R-185"). A
+  turn to intercept a radial with no heading printed ("climbing left turn
+  to intercept PUB R-274") turns the published way onto a schematic,
   unlabelled 45° intercept heading, on the side of the radial the turn
   leaves the aircraft. A turn that would roll out on the radial's course
   within 0.5 NM of it rolls out there and converges on the radial at 20°.
   It is not drawn when the published turn onto the 45° or 20° heading and
   the one onto the radial's course differ by more than 45° (as for a route
   already converging on the radial), nor when that turn exceeds 270°, so a
-  short turn the other way would reach the heading. With no turn
-  direction printed ("then intercept CVV R-014"), it is drawn only from a
-  route already on the radial, which turns the shorter way onto the
-  radial's course; a visual climb's route is on it when the point it
-  crosses is. A radial printed without "inbound" or "outbound" takes the
-  sense the text gives it elsewhere: the same radial flown next, a
-  crossing of its navaid next when nothing else ends it ("to intercept FRA
-  VORTAC R-230. Cross FRA VORTAC at or above 6000"), or a speed limit on
-  it ending established on it ("until established direct RIW VOR", or, on
-  a visual climb flying it, "until established on VXV R-336 southeast
-  bound").
+  short turn the other way would reach the heading. With no turn direction
+  printed ("then intercept CVV R-014"), it is drawn only from a route
+  already on the radial, which turns the shorter way onto the radial's
+  course; a visual climb's route is on it when the point it crosses is. A
+  radial printed without "inbound" or "outbound" takes the sense the text
+  gives it elsewhere: the same radial flown next, a crossing of its navaid
+  next when nothing else ends it ("to intercept FRA VORTAC R-230. Cross FRA
+  VORTAC at or above 6000"), or a speed limit on it ending established on
+  it ("until established direct RIW VOR", or, on a visual climb flying it,
+  "until established on VXV R-336 southeast bound").
 - Magnetic bearings and courses from or to a navaid ("climb on bearing
   054° from ADK NDB/DME to 4400", "via 281° bearing to ILI NDB", "heading
   147° and on 162° course to HLE NDB"), flown as its radial outbound or
@@ -119,7 +122,8 @@ with certainty:
 - Alternative climbs for one runway that differ only in altitude and turn
   direction ("climb heading 167° to 2700 before turning right. Climb
   heading 167° to 3400 before turning left."), each drawn to its own stub.
-- Climb-in-hold racetracks.
+- Climb-in-hold racetracks, including a hold flown only "if required" or
+  "if not at MEA/MCA", drawn as any hold is.
 - Airways, from NASR's airway points and MEAs. A heading flown "to
   intercept V-23" ends where it first crosses the airway, labelled with
   it (`V23/T261` for airways printed as one, which must cross within

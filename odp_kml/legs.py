@@ -85,6 +85,7 @@ _GRADIENT_KINDS = frozenset({"min", "std"})
 # What leads a leg printed without "climb": "then on SLI VORTAC R-210".
 _ROUTE_PREPOSITIONS = frozenset({"on", "via"})
 _INTERCEPT_WORDS = frozenset({"intercept", "join"})
+_CLIMB_WORDS = frozenset({"climb", "climbing"})
 # What a radial is flown by once intercepted: "intercept and track on ...".
 _FLY_ON_WORDS = frozenset({"climb", "track", "proceed"})
 # What names a magnetic track to or from a navaid: "054° bearing from ADK NDB".
@@ -188,7 +189,7 @@ class LegParser(TokenStream):
                     legs[:] = self._with_last_flown_speed(tuple(legs), speed)
                 else:
                     legs[-1] = self._with_speed(legs[-1], speed)
-            elif legs and self._peek("and", "hold"):
+            elif legs and (self._peek("and", "hold") or self._peek("(", "hold")):
                 if (held := self._and_hold()) is not None:
                     self._append(legs, held)
             elif legs and self._peek_fix_crossing():
@@ -202,8 +203,14 @@ class LegParser(TokenStream):
                 self._last_fix = end_fix(legs[-1])
             elif legs and self._peek_fix_altitude(legs[-1]):
                 self._append(legs, self._fix_altitude(legs[-1]))
+            elif legs and self._peek_joined_radial(legs[-1]):
+                legs[-1:] = self._joined_radial(legs[-1])
+                self._last_fix = end_fix(legs[-1])
+            elif legs and self._peek_continued_radial(legs[-1]):
+                legs[-1] = self._continued_radial(legs[-1])
+                self._last_fix = end_fix(legs[-1])
             else:
-                self._leg_separator(required=bool(legs))
+                self._leg_separator(legs)
                 self._append(legs, self._next_leg(legs))
 
     def _accept_on_course(self) -> bool:
@@ -359,7 +366,7 @@ class LegParser(TokenStream):
         self._expect("...")
         return True
 
-    def _leg_separator(self, *, required: bool) -> None:
+    def _leg_separator(self, legs: Sequence[Leg]) -> None:
         """separator := ("," | ";") ["then" | inline-thence] | "then" | "and" | ↓
 
         inline-thence := "thence" before a leg on the same line, as "then":
@@ -367,7 +374,9 @@ class LegParser(TokenStream):
 
         ↓: none before a lowercase "climb" or "climbing", which goes on with
         the same sentence ("climb heading 256° to 800 climbing right turn
-        ..."); a capitalized one may open a sentence for other runways.
+        ..."), nor before "direct" after a climbing turn that ends at an
+        altitude ("climbing left turn to 5000 on heading 200° direct ILA VORTAC"); a
+        capitalized "climb" may open a sentence for other runways.
         """
         if self._accept_any(",", ";"):
             if self._peek_inline_thence():
@@ -376,15 +385,18 @@ class LegParser(TokenStream):
                 self._accept("then")
         elif (
             not self._accept_any("then", "and")
-            and required
-            and not self._peek_unseparated_leg()
+            and legs
+            and not self._peek_unseparated_leg(legs[-1])
             and not self._peek("for", "assigned", "route")
         ):
             raise self._unmatched()
 
-    def _peek_unseparated_leg(self) -> bool:
+    def _peek_unseparated_leg(self, last: Leg) -> bool:
         token = self._token()
-        return token is not None and token.text in _UNSEPARATED_LEG_WORDS
+        return token is not None and (
+            token.text in _UNSEPARATED_LEG_WORDS
+            or (token.text == "direct" and _turns_to_altitude(last))
+        )
 
     def _peek_range_alternative(self, legs: list[Leg]) -> bool:
         """After a heading range: ``, all other courses ...`` or ``or climb …``."""
@@ -550,6 +562,70 @@ class LegParser(TokenStream):
         self._accept("then")
         self._expect_any(*_ROUTE_PREPOSITIONS)
         self._radial()
+        return self._radial_ended(last)
+
+    def _peek_joined_radial(self, last: Leg) -> bool:
+        """``and ENA VOR/DME R-028`` after a radial with no terminator, of
+        another navaid."""
+        turned = _turned(last)
+        if not (
+            isinstance(turned, Radial | HeadingAndRadial)
+            and turned.until is None
+            and self._peek("and")
+            and self._peek_navaid(1)
+        ):
+            return False
+        start = self._index
+        self._index += 1
+        try:
+            return self._navaid().ident != turned.navaid.ident and self._peek_radial()
+        except ParseError:
+            return False
+        finally:
+            self._index = start
+
+    def _joined_radial(self, last: Leg) -> list[Leg]:
+        """joined-radial := "and" radial-leg, the radial of another navaid
+        that the last leg flies until it crosses, then the radial itself:
+        "on TED VOR/DME R-210 and ENA VOR/DME R-028 to ENA VOR/DME"."""
+        self._expect("and")
+        joined = self._radial_leg()
+        if joined.until is None:
+            raise self._unmatched()
+        crossing = CrossRadial(joined.navaid, joined.radial)
+        turned = dataclasses.replace(_turned(last), until=crossing)
+        if isinstance(last, ClimbingTurn):
+            turned = dataclasses.replace(last, then=turned)
+        return [turned, joined]
+
+    def _peek_radial(self) -> bool:
+        token = self._token()
+        return token is not None and re.fullmatch(r"R-\d+", token.text) is not None
+
+    def _peek_continued_radial(self, last: Leg) -> bool:
+        """``, continue climb to 12000 to BCE VORTAC`` after a radial with no
+        terminator, to the navaid the radial is of."""
+        turned = _turned(last)
+        return (
+            isinstance(turned, Radial | HeadingAndRadial)
+            and turned.until is None
+            and self._peek(",", "continue")
+            and self._peek_any_of(_CLIMB_WORDS, 2)
+            and self._peek("to", offset=3)
+            and self._peek_integer(4)
+            and self._peek("to", offset=5)
+            and self._peek_same(turned.navaid, 6)
+        )
+
+    def _continued_radial(self, last: Leg) -> Leg:
+        """continued-radial := "," "continue" "climb" to-altitude radial-end,
+        the radial's end, with an altitude climbed to on the way."""
+        self._expect(",", "continue")
+        self._expect_any(*_CLIMB_WORDS)
+        return self._radial_ended(last)
+
+    def _radial_ended(self, last: Leg) -> Leg:
+        """`last`, ending where the radial-end that comes next says."""
         turned = _turned(last)
         altitude, until = self._radial_end(turned.navaid)
         if until is None:
@@ -932,7 +1008,7 @@ class LegParser(TokenStream):
     def _climbing_turn(self) -> ClimbingTurn:
         """climbing-turn := "climbing" [turn] "turn" ([to-altitude] turn-leg | ↓)
 
-        turn-leg := direct | ["on" | "via" | "to"] (heading-range | heading-leg
+        turn-leg := direct | ["to"] intercept | ["on" | "via" | "to"] (heading-range | heading-leg
           | radial-leg), "to" only before a heading ("turn to heading 200°")
           or a radial ("turn to BKE VOR/DME R-066 to BKE VOR/DME")
           | "to" target, a turn direct to it ("climbing left turn to BGQ
@@ -1071,7 +1147,7 @@ class LegParser(TokenStream):
     ) -> Direct | HeadingAndRadial | Radial | ClimbHeading | HeadingRange:
         if self._peek("direct"):
             return self._direct()
-        if self._peek_to_intercept():
+        if self._peek_to_intercept() or self._peek_any_of(_INTERCEPT_WORDS):
             return self._intercept()
         if not (self._accept_to_heading() or self._accept_to_radial()):
             if self._peek("to") and self._peek_navaid(1):
@@ -1093,15 +1169,19 @@ class LegParser(TokenStream):
         self._expect("to")
         return True
 
-    def _accept_to_radial(self) -> bool:
-        """``climbing left turn to BKE VOR/DME R-066``: the radial turned onto."""
+    def _peek_to_radial(self) -> bool:
+        """``to BKE VOR/DME R-066``."""
         if not (self._peek("to") and self._peek_navaid(1)):
             return False
         offset = 2
         while self._peek_navaid(offset) or self._peek_any_of(_NAVAID_WORDS, offset):
             offset += 1
         token = self._token(offset)
-        if token is None or not re.fullmatch(r"R-\d+", token.text):
+        return token is not None and re.fullmatch(r"R-\d+", token.text) is not None
+
+    def _accept_to_radial(self) -> bool:
+        """``climbing left turn to BKE VOR/DME R-066``: the radial turned onto."""
+        if not self._peek_to_radial():
             return False
         self._expect("to")
         return True
@@ -1190,21 +1270,34 @@ class LegParser(TokenStream):
         | ProceedOnCourse
     ):
         """continue-climb := continue-climb-words (direct | continue-on-course
-        | on-heading | climb-in-hold-rest)
+        | on-heading | [to-altitude] on-radial | climb-in-hold-rest)
 
         on-heading := ("on" | "via") heading-leg: "continue climbing on
         heading 155 and EED VORTAC R-335 to EED VORTAC".
 
-        e.g. "Continue climb to 13000 in RLG holding pattern (...)".
+        on-radial := ("on" | "via") radial-leg.
+
+        e.g. "Continue climb to 13000 in RLG holding pattern (...)", "continue
+        climb on LKT R-042 to cross LKT VOR/DME at or above MEA".
         """
         self._expect_continue_climb()
         if self._peek("direct"):
             return self._direct()
         if self._accept_continue_on_course():
             return ProceedOnCourse()
-        if self._peek_any_of(_ROUTE_PREPOSITIONS) and self._peek_heading(1):
+        if self._peek_on_radial() or (
+            self._peek_any_of(_ROUTE_PREPOSITIONS) and self._peek_heading(1)
+        ):
             return self._on_route()
+        if self._peek("to") and self._peek_integer(1) and self._peek_on_radial(2):
+            altitude = self._to_altitude()
+            return self._with_leading_altitude(self._on_route(), altitude)
         return self._climb_in_hold_rest()
+
+    def _peek_on_radial(self, offset: int = 0) -> bool:
+        return self._peek_any_of(_ROUTE_PREPOSITIONS, offset) and (
+            self._peek("the", offset=offset + 1) or self._peek_navaid(offset + 1)
+        )
 
     def _accept_continue_on_course(self) -> bool:
         """continue-on-course := "on course" [climb-altitude]
@@ -1489,7 +1582,7 @@ class LegParser(TokenStream):
 
     def _heading_leg(self) -> ClimbHeading | HeadingAndRadial:
         """heading-leg := heading ["from" "DER"] [("and" ["on"] | "to"
-        ("intercept" | "join")) radial-course [altitude-before-fix]
+        ["intercept" | "join"]) radial-course [altitude-before-fix]
         | "to" ("intercept" | "join") airways]
         [until | "," "climbing" to-altitude]
 
@@ -1510,6 +1603,8 @@ class LegParser(TokenStream):
             if self._peek_airway():
                 return ClimbHeading(heading, AirwayIntercept(self._airways()))
             return self._heading_and_radial(heading, self._and_fly_on())
+        if self._accept_to_radial():
+            return self._heading_and_radial(heading)
         until = self._until()
         if (
             until is None
@@ -1624,12 +1719,21 @@ class LegParser(TokenStream):
         )
         if lead and self._peek("to", offset=lead) and self._peek_same(navaid, lead + 1):
             self._index += lead
-        until = (
-            self._fix_distance(navaid) if self._peek_fix_distance() else self._until()
-        )
+        until = self._radial_until(navaid)
         if altitude is None and isinstance(until, AtFix | Dme):
             altitude = self._altitude_after_fix()
         return altitude, until
+
+    def _radial_until(self, navaid: NavaidRef) -> Until | None:
+        """radial-until := fix-distance | until | "direct" navaid, the radial's
+        own navaid, which "to" would name as well ("via SJC R-121 direct SJC
+        VOR/DME")."""
+        if self._peek_fix_distance():
+            return self._fix_distance(navaid)
+        if self._peek("direct") and self._peek_same(navaid, 1):
+            self._expect("direct")
+            return AtFix(self._target())
+        return self._until()
 
     def _peek_fix_distance(self) -> bool:
         fix = self._token(1)
@@ -2166,6 +2270,9 @@ class LegParser(TokenStream):
         """
         named = self._hold_fix()
         until, crossed = self._hold_until()
+        if until is not None and named is None and self._peek_hold_at():
+            self._expect("at")
+            named = self._target()
         spec_fix, hold = None, None
         if self._peek("(") or self._peek(",", "("):
             self._accept(",")
@@ -2182,6 +2289,10 @@ class LegParser(TokenStream):
             until = leading
         fix = self._one_hold_fix(named, spec_fix, crossed)
         return ClimbInHold(fix, hold, until)
+
+    def _peek_hold_at(self) -> bool:
+        """``at OAB VOR/DME`` after a hold's altitude."""
+        return self._peek("at") and self._peek_navaid(1)
 
     def _hold_fix(self) -> NavaidRef | FixRef | None:
         """hold-fix := ("-in-hold" | "in hold") [named-hold]
@@ -2200,18 +2311,28 @@ class LegParser(TokenStream):
         return self._named_hold()
 
     def _named_hold(self) -> NavaidRef | FixRef:
+        """named-hold := "in" ["the"] target ["/" nn.n "DME"] "holding pattern",
+        the distance after a fix restating where it lies ("SATUE/12.00 DME")."""
         self._expect("in")
         self._accept("the")
         fix = self._target()
+        if isinstance(fix, FixRef) and self._peek_dme_after_fix():
+            self._index += 3
         self._expect("holding", "pattern")
         return fix
 
+    def _peek_dme_after_fix(self) -> bool:
+        return self._peek("/") and self._peek_number(1) and self._peek("dme", offset=2)
+
     def _and_hold(self) -> ClimbInHold | None:
-        """and-hold := "and hold" [hold-spec] (("," | ".") continue-climb | ↓)
+        """and-hold := ("and hold" [hold-spec] | hold-spec)
+        (["," | "."] continue-climb | ↓)
 
         "... to MQO VORTAC and hold, continue climb in MQO holding pattern
         (...) to ...": one climb in hold at the fix the route has just
-        reached, its pattern given by either phrase, or by both alike.
+        reached, its pattern given by either phrase, or by both alike. The
+        hold-spec may follow the fix alone: "direct FAI (hold south, right
+        turn, 348° inbound) continue climb in hold to 5000".
 
         ↓: before "thence" ("direct INW VORTAC and hold, thence...") the hold
         is announced for the shared tail to fly, and ``None`` returned; the
@@ -2219,7 +2340,7 @@ class LegParser(TokenStream):
         (`_require_announced_holds`).
         """
         reached = self._last_fix
-        self._expect("and", "hold")
+        self._accept("and", "hold")
         spec_fix, hold = self._hold_spec() if self._peek("(") else (None, None)
         if reached is None:
             raise self._error("hold without a preceding fix")
@@ -2328,7 +2449,7 @@ class LegParser(TokenStream):
         if self._accept("for"):
             self._accept("the")
             self._expect_any("route", "direction")
-            self._expect("of", "flight")
+            self._accept("of", "flight")
         elif self._peek("of", "intended"):
             self._expect("of", "intended", "route")
         return EnrouteAltitude(tuple(names), kind, self._slice_from(start))
@@ -2406,7 +2527,8 @@ class LegParser(TokenStream):
         words = self._uppercase_words() or self._name_before_ident()
         if not words:
             raise self._unmatched()
-        if self._accept("("):
+        if self._peek_parenthesized_ident():
+            self._expect("(")
             ident = self._ident()
             self._expect(")")
             return NavaidRef(ident, self._navaid_type(), " ".join(words))
@@ -2433,6 +2555,15 @@ class LegParser(TokenStream):
             f'unmatched phrase "{phrase_signature(" ".join(words))}"',
             " ".join(words),
             start,
+        )
+
+    def _peek_parenthesized_ident(self) -> bool:
+        """``(LIN)``, as against the ``(hold ...)`` that follows a fix."""
+        ident = self._token(1)
+        return (
+            self._peek("(")
+            and (ident is None or is_ident_word(ident.text))
+            and not self._peek("hold", offset=1)
         )
 
     def _name_before_ident(self) -> list[str]:
@@ -2552,6 +2683,13 @@ def _flown(leg: Leg) -> bool:
     """Whether `leg` is flown, rather than leaving the procedure or crossing
     the fix already reached."""
     return not isinstance(leg, ProceedOnCourse | Thence | CrossAt)
+
+
+def _turns_to_altitude(leg: Leg) -> bool:
+    """Whether `leg` is a climbing turn whose leg ends at an altitude."""
+    return isinstance(leg, ClimbingTurn) and isinstance(
+        getattr(leg.then, "until", None), Altitude
+    )
 
 
 def _turned(leg: Leg) -> Leg | None:

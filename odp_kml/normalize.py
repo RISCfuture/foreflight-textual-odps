@@ -43,6 +43,13 @@ def _spell_radials(text: str) -> str:
     return re.sub(r"\b[Rr][-·]\s*(?=\d{3}\b)", "R-", text)
 
 
+def _spell_hyphenated_radials(text: str) -> str:
+    """``GAL VOR/DME-072`` and ``radial 265`` read ``GAL VOR/DME R-072`` and
+    ``R-265``."""
+    text = re.sub(r"\b(VOR/DME|VORTAC|VOR)-(?=\d{3}\b)", r"\1 R-", text)
+    return re.sub(r"\bradial (?=\d{3}\b(?!°))", "R-", text, flags=re.IGNORECASE)
+
+
 def _join_navaid_slash(text: str) -> str:
     """``VOR/ DME``, a line break inside the type joined back, reads ``VOR/DME``."""
     return re.sub(r"\b(VOR|NDB)/\s+DME\b", r"\1/DME", text)
@@ -183,6 +190,7 @@ _SUBSTITUTIONS: tuple[Callable[[str], str], ...] = (
     _spell_radials,
     _join_navaid_slash,
     _space_navaid_types,
+    _spell_hyphenated_radials,
     _space_headings,
     _drop_heading_decimals,
     _hyphenate_climb_in_hold,
