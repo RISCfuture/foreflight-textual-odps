@@ -993,6 +993,20 @@ def _ccw(start, end):
             id="diverse departure within headings",
         ),
         pytest.param(
+            "Rwy 2, diverse departures authorized only from 026° CW to 206°, with a "
+            "min. climb of 302 ft/NM to 600.\n"
+            "Rwy 14, diverse departure authorized 135° to 310° CW, requires climb "
+            "gradient 254 to 800.\n"
+            "Rwy 11, diverse departures authorized 131° CW 184°. Std with a min. "
+            "climb of 223 ft per NM to 500.",
+            [
+                RunwayGroup(("2",), (HeadingRange((_cw(26, 206),)),)),
+                RunwayGroup(("14",), (HeadingRange((_cw(135, 310),)),)),
+                RunwayGroup(("11",), (HeadingRange((_cw(131, 184),)),)),
+            ],
+            id="diverse departure with a climb gradient",
+        ),
+        pytest.param(
             "Rwy 20L, climb heading 196° to 1100, then climb on a heading between "
             "226° counter clockwise to 016° from DER.",
             [

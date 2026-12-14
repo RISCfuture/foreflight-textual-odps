@@ -15,6 +15,7 @@ from odp_kml.procedure import (
     CrossAt,
     Direct,
     Dme,
+    EnrouteAltitude,
     FixRef,
     HeadingAndRadial,
     HeadingRange,
@@ -1028,3 +1029,70 @@ def test_visual_climb_crossing_a_navaid_reads_on_past_the_crossing():
         parse_procedure(sections, airport="XXX")
 
     assert error.value.signature == 'unmatched phrase "on <id> r-<n> to"'
+
+
+@pytest.mark.parametrize(
+    ("text", "legs"),
+    [
+        pytest.param(
+            "Rwy 23, climb to 2000 or above before turning east.",
+            (
+                StraightAhead(
+                    Altitude(2000, AltitudeKind.AT_OR_ABOVE, "to 2000 or above")
+                ),
+                ProceedOnCourse(toward=(Compass8.E,)),
+            ),
+            id="or above is a minimum",
+        ),
+        pytest.param(
+            "Rwy 24, climb to 600 continue climb on course.",
+            (StraightAhead(to(600)), ProceedOnCourse()),
+            id="continue climb on course after an altitude",
+        ),
+        pytest.param(
+            "Rwy 26, climbing left turn direct BLH VORTAC, MCA 2000.",
+            (
+                ClimbingTurn(Turn.LEFT, Direct(NavaidRef("BLH", NavaidType.VORTAC))),
+                CrossAt(
+                    NavaidRef("BLH", NavaidType.VORTAC),
+                    Altitude(2000, AltitudeKind.AT_OR_ABOVE, "MCA 2000"),
+                ),
+            ),
+            id="minimum crossing altitude at the fix reached",
+        ),
+        pytest.param(
+            "Rwy 17, turn right, climb via heading 230° to intercept OLM R-009 then "
+            "direct OLM VORTAC.",
+            (
+                ClimbingTurn(
+                    Turn.RIGHT,
+                    HeadingAndRadial(230, NavaidRef("OLM"), 9, outbound=None),
+                ),
+                Direct(NavaidRef("OLM", NavaidType.VORTAC)),
+            ),
+            id="turn made onto the climb that follows it",
+        ),
+        pytest.param(
+            "Rwy 29, climb direct MQO VORTAC and hold. Continue climb in MQO holding "
+            "pattern (hold north, right turns, 168° inbound) to MEA or assigned "
+            "altitude for route of flight.",
+            (
+                Direct(NavaidRef("MQO", NavaidType.VORTAC)),
+                ClimbInHold(
+                    NavaidRef("MQO", NavaidType.VORTAC),
+                    HoldSpec(Compass8.N, Turn.RIGHT, 168),
+                    EnrouteAltitude(
+                        ("MEA",),
+                        AltitudeKind.TO,
+                        "to MEA or assigned altitude for route of flight",
+                    ),
+                ),
+            ),
+            id="hold continued in the next sentence, to MEA or an assigned altitude",
+        ),
+    ],
+)
+def test_altitude_and_climb_wordings(text, legs):
+    (group,) = legs_of(text)
+
+    assert group.legs == legs

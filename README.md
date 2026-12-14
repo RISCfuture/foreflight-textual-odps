@@ -31,7 +31,11 @@ date.
 For each airport with a DEPARTURE PROCEDURE or VCOA section that resolves
 with certainty:
 
-- Initial climb, climbing turns, and turns at a fix or altitude.
+- Initial climb, climbing turns, and turns at a fix or altitude. A turn
+  printed apart from the climb that follows it ("turn right, climb via
+  heading 230° to intercept OLM R-009") is that climbing turn. An altitude
+  printed "or above" ("climb to 2000 or above") is labelled as a minimum,
+  and "MCA 2000" after a leg flown to a fix labels that fix `≥2000'`.
 - Direct-to-navaid and heading legs flown to an altitude, including
   "climb runway heading", which follows the runway's own course
   (`rwy hdg`), and a climb that names no heading at all ("climb to 1200
@@ -145,10 +149,12 @@ with certainty:
   their turn-start points. The label stands in or just beyond its own
   fan, clear of other labels, lines and fans where it can.
   A diverse departure limited to a sector ("diverse departures authorized
-  300° to 120° CW") is drawn the same way. A minimum climb gradient given
-  for the other headings instead ("or min. climb of 415 ft per NM to 1600
-  for headings 101° through 314°") names no route, so only the
-  fan is drawn.
+  300° to 120° CW") is drawn the same way; a climb gradient printed with
+  it ("..., w/min climb of 302 ft/NM to 600", "..., requires climb
+  gradient 254 to 800", or a "Std w/min climb ..." sentence after it)
+  changes nothing drawn. A minimum climb gradient given for the other
+  headings instead ("or min. climb of 415 ft per NM to 1600 for headings
+  101° through 314°") names no route, so only the fan is drawn.
 - A branch at the fix a route has just reached, by the course departing
   it ("aircraft departing MZB VORTAC R-180 CW R-360 climb on course. All
   others climb in MZB VORTAC holding pattern ..."), as a fan from that

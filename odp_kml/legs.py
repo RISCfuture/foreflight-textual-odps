@@ -144,7 +144,8 @@ class LegParser(TokenStream):
 
     def _legs(self, legs: list[Leg]) -> tuple[Leg, ...]:
         """legs := leg ((separator leg) | before | speed | and-hold
-                   | fix-crossing | upon-reaching | same-radial | fix-altitude)*
+                   | fix-crossing | minimum-crossing | upon-reaching
+                   | same-radial | fix-altitude)*
                    ("." | thence | ↓)
 
         ↓: the legs also end, unconsumed, where an inline VCOA alternative
@@ -188,6 +189,8 @@ class LegParser(TokenStream):
                     self._append(legs, held)
             elif legs and self._peek_fix_crossing():
                 self._append(legs, self._fix_crossing())
+            elif legs and self._peek_minimum_crossing(legs[-1]):
+                self._append(legs, self._minimum_crossing(legs[-1]))
             elif legs and self._peek_upon_reaching():
                 self._append(legs, self._upon_reaching(legs[-1]))
             elif legs and self._peek_same_radial(legs[-1]):
@@ -232,9 +235,9 @@ class LegParser(TokenStream):
         )
 
     def _accept_climb_altitude(self) -> None:
-        """climb-altitude := "to" ([enroute "or"] "assigned altitude" | enroute),
-        the altitude a climb on course goes on to, which changes nothing
-        drawn: "to assigned altitude", "to MEA or assigned altitude"."""
+        """climb-altitude := "to" ("assigned altitude" | enroute), the altitude
+        a climb on course goes on to, which changes nothing drawn: "to
+        assigned altitude", "to MEA or assigned altitude"."""
         if not self._peek_climb_altitude():
             return
         start = self._position()
@@ -242,7 +245,6 @@ class LegParser(TokenStream):
         if self._accept("assigned", "altitude"):
             return
         self._enroute(AltitudeKind.TO, start)
-        self._accept("or", "assigned", "altitude")
 
     def _ends_on_course_unpunctuated(self, legs: list[Leg]) -> bool:
         """A route that goes on course may omit its period where the text ends
@@ -477,6 +479,24 @@ class LegParser(TokenStream):
         self._accept(",")
         self._expect("to")
         return self._cross_at()
+
+    def _peek_minimum_crossing(self, last: Leg) -> bool:
+        offset = int(self._peek(","))
+        return (
+            end_fix(last) is not None
+            and self._peek("mca", offset=offset)
+            and self._peek_integer(offset + 1)
+        )
+
+    def _minimum_crossing(self, last: Leg) -> CrossAt:
+        """minimum-crossing := [","] "MCA" nnnn, the altitude at or above which
+        the fix `last` ends at is crossed: "direct BLH VORTAC, MCA 2000"."""
+        self._accept(",")
+        start = self._position()
+        self._expect("mca")
+        feet = self._integer()
+        altitude = Altitude(feet, AltitudeKind.AT_OR_ABOVE, self._slice_from(start))
+        return CrossAt(end_fix(last), altitude)
 
     def _peek_same_radial(self, last: Leg) -> bool:
         """``, then via R-063`` naming the radial the last leg flies, with no
@@ -899,14 +919,33 @@ class LegParser(TokenStream):
         return self._turn(self._turn_direction())
 
     def _bare_turn(self) -> ClimbingTurn:
-        """bare-turn := "turn" ("left" | "right") | ("left" | "right") "turn",
-        then as a climbing turn: "Rwy 9, turn right." """
+        """bare-turn := ("turn" ("left" | "right") | ("left" | "right") "turn")
+        ["," turned-climb]
+
+        turned-climb := "climb" (heading-range | heading-leg | radial-leg)
+        with any leading altitude, the route the turn is made onto: "turn
+        right, climb via heading 230° to intercept OLM R-009".
+
+        Otherwise a climbing turn: "Rwy 9, turn right." """
         if self._accept("turn"):
             direction = _TURN_WORDS[self._next().lower]
         else:
             direction = _TURN_WORDS[self._next().lower]
             self._expect("turn")
+        if self._peek(",", "climb") and (turned := self._turned_climb(direction)):
+            return turned
         return self._turn(direction)
+
+    def _turned_climb(self, direction: Turn) -> ClimbingTurn | None:
+        """The turn onto the climb that follows, or ``None`` (reading nothing)
+        when that climb names no heading or radial."""
+        start = self._index
+        self._expect(",")
+        leg = self._climb()
+        if isinstance(leg, HeadingRange | ClimbHeading | HeadingAndRadial | Radial):
+            return ClimbingTurn(direction, leg)
+        self._index = start
+        return None
 
     def _peek_bare_turn(self) -> bool:
         token, following = self._token(), self._token(1)
@@ -1080,11 +1119,11 @@ class LegParser(TokenStream):
 
     def _peek_straight_ahead(self) -> bool:
         offset = 2 if self._peek("straight", "ahead") else 0
-        return (
-            self._peek("to", offset=offset)
-            and self._peek_integer(offset + 1)
-            and self._peek_straight_ahead_end(offset + 2)
-        )
+        if not (self._peek("to", offset=offset) and self._peek_integer(offset + 1)):
+            return False
+        offset += 2
+        offset += 2 * self._peek("or", "above", offset=offset)
+        return self._peek_straight_ahead_end(offset)
 
     def _peek_straight_ahead_end(self, offset: int) -> bool:
         """The end of the sentence, a VCOA alternative, or ([","|";"]) what is
@@ -1097,8 +1136,10 @@ class LegParser(TokenStream):
             return True
         if self._peek_any_of(_LEG_SEPARATORS, offset):
             offset += 1
-        return self._peek_any_of(_SEQUENCE_WORDS, offset) or self._peek_before_at(
-            offset
+        return (
+            self._peek_any_of(_SEQUENCE_WORDS, offset)
+            or self._peek("climb", "on", "course", offset=offset)
+            or self._peek_before_at(offset)
         )
 
     def _straight_ahead(self) -> StraightAhead:
@@ -1759,11 +1800,16 @@ class LegParser(TokenStream):
         return AtFix(self._target())
 
     def _to_altitude(self) -> Altitude:
-        """to-altitude := "to" nnnn"""
+        """to-altitude := "to" nnnn ["or above"]
+
+        "Or above" makes the altitude a minimum, as "at or above" does."""
         start = self._position()
         self._expect("to")
         feet = self._integer()
-        return Altitude(feet, AltitudeKind.TO, self._slice_from(start))
+        kind = (
+            AltitudeKind.AT_OR_ABOVE if self._accept("or", "above") else AltitudeKind.TO
+        )
+        return Altitude(feet, kind, self._slice_from(start))
 
     def _peek_until_altitude(self) -> bool:
         offset = int(self._peek(","))
@@ -2024,7 +2070,7 @@ class LegParser(TokenStream):
         return fix
 
     def _and_hold(self) -> ClimbInHold | None:
-        """and-hold := "and hold" [hold-spec] ([","] continue-climb | ↓)
+        """and-hold := "and hold" [hold-spec] (("," | ".") continue-climb | ↓)
 
         "... to MQO VORTAC and hold, continue climb in MQO holding pattern
         (...) to ...": one climb in hold at the fix the route has just
@@ -2043,7 +2089,8 @@ class LegParser(TokenStream):
         if self._peek_thence():
             self._announced_holds.append((self._one_hold_fix(reached, spec_fix), hold))
             return None
-        self._accept(",")
+        if not self._accept(",") and self._peek(".", "continue", "climb"):
+            self._expect(".")
         if not self._peek("continue"):
             raise self._unmatched()
         climb = self._continue_climb_in_hold()
@@ -2128,8 +2175,8 @@ class LegParser(TokenStream):
 
     def _enroute(self, kind: AltitudeKind, start: int) -> EnrouteAltitude:
         """enroute := ["the"] ["airway" | "appropriate"] minimum (("/" | "or")
-        minimum)* [("for" ["the"] ("route" | "direction") "of flight")
-        | "of intended route"]
+        minimum)* ["or assigned altitude"] [("for" ["the"] ("route"
+        | "direction") "of flight") | "of intended route"]
 
         minimum := "MEA" | "MCA" | "MOCA"
         """
@@ -2140,6 +2187,7 @@ class LegParser(TokenStream):
         ):
             self._index += 1
             names.append(self._next().text.upper())
+        self._accept("or", "assigned", "altitude")
         if self._accept("for"):
             self._accept("the")
             self._expect_any("route", "direction")

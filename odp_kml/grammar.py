@@ -1452,7 +1452,11 @@ class _Parser(LegParser):
         return True
 
     def _standard_climb(self) -> None:
-        self._expect("std", "with", "a", "min", ".", "climb")
+        self._expect("std")
+        self._minimum_climb_gradient()
+
+    def _minimum_climb_gradient(self) -> None:
+        self._expect("with", "a", "min", ".", "climb")
         self._accept("gradient")
         self._expect("of")
         self._integer()
@@ -1538,11 +1542,18 @@ class _Parser(LegParser):
 
     def _diverse_range(self) -> HeadingRange | None:
         """diverse-range := "diverse" departure-word ["authorized"] ["only"]
-        ["from" | "between"] diverse-sector "."
+        ["from" | "between"] diverse-sector [["," ] sector-gradient] "."
+        [standard-climb "."]
+
+        sector-gradient := "with a min." "climb" ["gradient"] "of" nnn "ft"
+                           ("/" | "per") "NM" "to" nnnn
+                         | "requires climb gradient" nnn ["ft" ("/" | "per")
+                           "NM"] "to" nnnn
 
         The headings a diverse departure may turn to ("diverse departures
         authorized 300° to 120° CW"), flown as a heading range. ``None`` when
-        the text names no headings.
+        the text names no headings. The climb gradient to hold on them, given
+        in the sentence or the one after, changes nothing drawn.
         """
         start = self._index
         if not self._accept_diverse():
@@ -1554,8 +1565,26 @@ class _Parser(LegParser):
             self._index = start
             return None
         sector = self._diverse_sector()
+        self._sector_gradient()
         self._expect(".")
+        if self._peek("std", "with"):
+            self._standard_climb()
+            self._expect(".")
         return HeadingRange((sector,))
+
+    def _sector_gradient(self) -> None:
+        if self._peek(",", "with") or self._peek("with"):
+            self._accept(",")
+            self._minimum_climb_gradient()
+        elif self._peek(",", "requires") or self._peek("requires"):
+            self._accept(",")
+            self._expect("requires", "climb", "gradient")
+            self._integer()
+            if self._accept("ft"):
+                self._expect_any("/", "per")
+                self._expect("nm")
+            self._expect("to")
+            self._integer()
 
     def _diverse_sector(self) -> HeadingSector:
         """diverse-sector := sector | nnn ["°"] ("to" | "through") nnn ["°"]
