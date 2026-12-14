@@ -250,25 +250,32 @@ def test_heading_intercepts_radial_inbound_and_tracks_to_the_vor():
 
 
 @pytest.mark.parametrize(
-    ("heading", "radial", "vor_x", "refusal"),
+    ("heading", "radial", "vor", "refusal"),
     [
-        (0, 0, 0.0, None),
-        (30, 0, 0.0, None),
-        (0, 0, 2.0, "radial colinear"),
-        (30, 0, -2.0, "radial intercept behind"),
-        (0, 350, 0.0, "radial colinear"),
+        (0, 0, (0.0, 0.0), None),
+        (30, 0, (0.0, 0.0), None),
+        (0, 0, (2.0, 0.0), "radial colinear"),
+        (30, 0, (-2.0, 0.0), "radial intercept behind"),
+        (0, 350, (0.0, 0.0), "radial colinear"),
+        (0, 0, (1.5, -20.0), None),
+        (0, 0, (2.5, -40.0), "radial colinear"),
+        (30, 0, (-1.0, -20.0), "radial intercept behind"),
     ],
 )
 def test_heading_that_cannot_intercept_ahead_joins_the_radial_it_is_on(
-    heading, radial, vor_x, refusal
+    heading, radial, vor, refusal
 ):
     """RWY 36 climbs to its turn start on R-360 (true) of a VOR at the field,
-    or 2 NM beside it, then flies a heading along or away from the radial; a
-    heading within 0.5 NM of R-350 but 10° off it has not joined it."""
+    or beside it, then flies a heading along or away from the radial. A
+    heading within 0.5 NM of R-350 but 10° off it has not joined it; nor has
+    one 2 NM beside a VOR at the field, or 2.5 NM beside one 40 NM back,
+    though inside 5° of it. One 1.5 NM beside a VOR 20 NM back is inside
+    half-scale and converges onto the radial; a heading turning 30° away
+    from it there has not joined it."""
     leg = HeadingAndRadial(
         magnetic(heading), NavaidRef("VOR"), magnetic(radial), True, feet(7000)
     )
-    procedure = resolved(group(leg), points=(point("VOR", vor_x, 0.0, VARIATION),))
+    procedure = resolved(group(leg), points=(point("VOR", *vor, VARIATION),))
 
     if refusal:
         with pytest.raises(Degenerate) as raised:
@@ -276,7 +283,7 @@ def test_heading_that_cannot_intercept_ahead_joins_the_radial_it_is_on(
         assert raised.value.signature == refusal
     else:
         end = route_vertices(draw(procedure))[-1]
-        assert abs(end[0]) < 0.5
+        assert abs(end[0] - vor[0]) < 0.5
         assert end[1] > 9.0
 
 
@@ -316,6 +323,28 @@ def test_turn_to_intercept_joins_the_radial_from_where_it_turns_to(vor_y, course
     [radial] = polylines(drawing, Style.RADIAL)
     assert all(xy(p)[1] == pytest.approx(vor_y, abs=1e-6) for p in radial.points)
     assert [lbl.text for lbl in labels(drawing)] == ["VOR R-090"]
+
+
+@pytest.mark.parametrize(("vor_x", "refusal"), [(1.5, None), (2.5, "off radial")])
+def test_route_beside_the_radial_it_turns_onto_converges_from_within_half_scale(
+    vor_x, refusal
+):
+    """RWY 36 flies R-180 (true) inbound to a VOR about 18 NM ahead, where
+    half-scale is 1.6 NM: from 1.5 NM beside it the route converges on it
+    at 20°; from 2.5 NM it has not joined it."""
+    leg = Radial(NavaidRef("VOR"), magnetic(180), False, AtFix(NavaidRef("VOR")))
+    procedure = resolved(group(leg), points=(point("VOR", vor_x, 20.0, VARIATION),))
+
+    if refusal:
+        with pytest.raises(Degenerate) as raised:
+            draw(procedure)
+        assert raised.value.signature == refusal
+        return
+    drawing = draw(procedure)
+    assert straight_courses(drawing) == {0, 20}
+    assert route_vertices(drawing)[-1] == pytest.approx((vor_x, 20.0), abs=1e-6)
+    [radial] = polylines(drawing, Style.RADIAL)
+    assert all(xy(p)[0] == pytest.approx(vor_x, abs=1e-6) for p in radial.points)
 
 
 @pytest.mark.parametrize(

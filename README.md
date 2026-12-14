@@ -43,9 +43,15 @@ with certainty:
   direct: "climbing right turn to 7000 direct RAP VORTAC") is labelled
   where the leg ends. One before "direct" on a plain climb ("climb to 7000
   direct IDA VOR/DME") may be reached before the climb turns toward the
-  fix, so that route is not drawn. A heading
-  printed with no terminator is held until the radial that follows it is
-  intercepted ("heading 170°, thence ... on RZS R-185"). A turn to
+  fix, so that route is not drawn. A route that turns onto a radial's
+  course beside the radial ("climbing right turn to 3000 via FSM R-064")
+  joins it from within 0.5 NM or within half-scale deflection of it (5° as
+  seen from the navaid, at most 2 NM); a runway's route whose printed
+  heading runs within 15° of its radial ("heading 164° and FFU R-341")
+  joins it from within half-scale. More than 0.5 NM off, the route
+  converges on the radial at 20°; any farther off, it is not drawn. A
+  heading printed with no terminator is held until the radial that follows
+  it is intercepted ("heading 170°, thence ... on RZS R-185"). A turn to
   intercept a radial with no heading printed ("climbing left turn to
   intercept PUB R-274") turns the published way onto a schematic,
   unlabelled 45° intercept heading, on the side of the radial the turn
@@ -206,7 +212,8 @@ used whenever the text does not otherwise constrain the geometry:
 | Climb naming no heading or route ("climb to 1200 before turning left") | Straight out along the runway's course while every earlier leg has held it; refused anywhere else |
 | Intercept heading not printed ("climbing left turn to intercept PUB R-274") | 45° to the radial, on the side of it the turn leaves the aircraft: the optimum angle FAA Order 8260.3F ¶13-3-3b(2) takes "when a heading is not defined" (minimum 15°, optimum 30°–45°). Not drawn if the turn onto it exceeds 270°, or differs by more than 45° from the turn onto the radial's course |
 | Turn rolling out close beside the radial to intercept | Within 0.5 NM of it: roll out on the radial's course, then converge on the radial at 20° |
-| Printed heading already on its radial | Joined there when a runway's route has rolled out within 0.5 NM and 3° of the radial, inside the half-scale deflection at which a pilot counts as established on a course |
+| Route on a radial's course beside the radial | Joined from within 0.5 NM of it or within half-scale deflection (5° from the navaid, at most 2 NM), at which a pilot counts as established on a course; more than 0.5 NM off, converging on it at 20° |
+| Printed heading already on its radial | Joined when a runway's route has rolled out within half-scale of the radial on a heading within 15° of it, else within 0.5 NM and 3° of it |
 | Radial sense not printed, flown to an altitude | Within 60° of the printed heading, else of a runway route's course, or 60°–120° into its stated turn (all routes into a shared tail agreeing) |
 | Course printed as a compass direction ("before proceeding northbound") | The direction's true bearing, turned onto the shorter way unless the side is printed; no stub for two directions ("west or northwest") |
 | Hold leg length | 1 minute (1.5 minutes above 14,000 ft; 1 minute to an unstated MEA, MCA or MOCA) |

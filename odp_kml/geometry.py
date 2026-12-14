@@ -98,6 +98,8 @@ MAX_INTERCEPT_TURN_DEG = 270.0
 CONVERGE_ANGLE_DEG = 20.0
 ON_RADIAL_TOLERANCE_NM = 0.5
 JOINED_RADIAL_MAX_DEG = 3.0
+HALF_SCALE_DEG = 5.0
+HALF_SCALE_MAX_NM = 2.0
 ON_TRACK_DEG = 1.0
 ARRIVAL_TOLERANCE_NM = 0.01
 HOLD_HIGH_ALTITUDE_FT = 14000
@@ -145,7 +147,14 @@ UNSTATED_SENSE = 'radial without "inbound" or "outbound"'
 UNSTATED_SENSE_TURN_DEG = 60.0
 RADIAL_COLINEAR = "radial colinear"
 INTERCEPT_BEHIND = "radial intercept behind"
-NO_INTERCEPT_AHEAD = (RADIAL_COLINEAR, INTERCEPT_BEHIND)
+# How far beside its radial, in degrees as seen from the navaid and at
+# most in NM, a runway's route that rolls out on a heading meeting the
+# radial nowhere ahead has joined it: within half-scale for a heading that
+# nearly parallels it.
+JOINED_DEFLECTION = {
+    RADIAL_COLINEAR: (HALF_SCALE_DEG, HALF_SCALE_MAX_NM),
+    INTERCEPT_BEHIND: (JOINED_RADIAL_MAX_DEG, ON_RADIAL_TOLERANCE_NM),
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1356,7 +1365,8 @@ def _tangent_point(centre: Vec, radius: float, target: Vec, side: int, leg) -> V
 
 
 def _radial(pen: _Pen, leg: Radial, direction: Turn | None) -> None:
-    """Turn onto the radial's course from a position already on it, then track it.
+    """Turn onto the radial's course, join the radial from on it or beside it,
+    then track it.
 
     A route that starts over the airport (a VCOA's) sets out on a schematic
     course, so only a runway's route may take the radial's sense from its own.
@@ -1367,8 +1377,7 @@ def _radial(pen: _Pen, leg: Radial, direction: Turn | None) -> None:
     radial_course = _radial_true(ctx, leg)
     name = _leg_name(pen, direction, radial_phrase(leg))
     points, side = pen.turn_onto(_tracking_course(leg, radial_course), direction)
-    _require_on_radial(pen.at, ctx.xy(leg.navaid.ident), radial_course, leg)
-    _track_radial(pen, leg, name, points, side)
+    _track_radial(pen, leg, name, [*points, *_join_radial(pen, leg)], side)
 
 
 def _heading_and_radial(
@@ -1423,11 +1432,19 @@ def _roll_out_beside_radial(
 ) -> None:
     """Turn onto the radial's track just beside it, converge on the radial
     at `CONVERGE_ANGLE_DEG`, then track it."""
+    name = _leg_name(pen, direction, "to intercept " + radial_phrase(leg))
+    points, side = pen.turn_onto(track, direction)
+    _converge_on_radial(pen, leg)
+    _track_radial(pen, leg, name, [*points, pen.at], side)
+
+
+def _converge_on_radial(pen: _Pen, leg: Radial | HeadingAndRadial) -> None:
+    """Fly from beside the radial, on its track, onto it at
+    `CONVERGE_ANGLE_DEG`, ahead of the navaid when flying inbound."""
     ctx = pen.ctx
     navaid = ctx.xy(leg.navaid.ident)
     radial_course = _radial_true(ctx, leg)
-    name = _leg_name(pen, direction, "to intercept " + radial_phrase(leg))
-    points, side = pen.turn_onto(track, direction)
+    track = pen.course
     along, across = along_across(sub(pen.at, navaid), radial_course)
     converge_nm = abs(across) / math.tan(math.radians(CONVERGE_ANGLE_DEG))
     joined = along + (converge_nm if leg.outbound else -converge_nm)
@@ -1435,7 +1452,6 @@ def _roll_out_beside_radial(
         raise Degenerate("off radial", f"{across:.2f} NM abeam: {leg!r}")
     pen.straight_to(offset(navaid, radial_course, joined))
     pen.course = track
-    _track_radial(pen, leg, name, [*points, pen.at], side)
 
 
 def _require_heading_beside_track(
@@ -1485,13 +1501,16 @@ def _intercept_on[L: (Radial, HeadingAndRadial)](
     Where a printed heading cannot intercept the radial ahead with room to
     round the corner (it runs within `MIN_INTERCEPT_DEG` of the radial, meets
     it behind, or too close), a runway's route that rolls out on the heading
-    already on the radial has joined it there, and turns straight onto it.
+    already on the radial has joined it there, and turns straight onto it;
+    one that nearly parallels the radial converges on it from within
+    half-scale of it.
     """
     ctx = pen.ctx
     radial_course = _radial_true(ctx, leg)
     navaid = ctx.xy(leg.navaid.ident)
     points, heading_side = pen.turn_onto(heading, direction)
     heading_start = pen.at
+    converging = False
     try:
         leg, rounding_start = _rounding_start(pen, leg, heading, radial_course)
     except Degenerate as refusal:
@@ -1502,6 +1521,7 @@ def _intercept_on[L: (Radial, HeadingAndRadial)](
             raise
         leg = _with_sense(ctx, leg, heading_start, heading)
         rounding_start = heading_start
+        converging = refusal.signature == RADIAL_COLINEAR
     name = _leg_name(pen, direction, phrase) + radial_phrase(leg)
     track = _tracking_course(leg, radial_course)
     pen.straight_to(rounding_start)
@@ -1511,29 +1531,27 @@ def _intercept_on[L: (Radial, HeadingAndRadial)](
     rounding, side = pen.turn_onto(
         track, _turn(sign(_signed_turn(heading, track, None)))
     )
-    _require_on_radial(pen.at, navaid, radial_course, leg)
-    _track_radial(pen, leg, name, [*points, *rounding], side)
+    joining = _join_radial(pen, leg, converging)
+    _track_radial(pen, leg, name, [*points, *rounding, *joining], side)
 
 
 def _rolled_out_on_radial(
     pen: _Pen, refusal: Degenerate, navaid: Vec, radial_course: float
 ) -> bool:
     """Whether a heading refused for meeting its radial nowhere ahead rolled
-    out already on it. A VCOA's route sets out from a schematic point, so
-    where it rolls out never shows that."""
-    return (
-        refusal.signature in NO_INTERCEPT_AHEAD
-        and pen.runway_course is not None
-        and _on_radial(pen.at, navaid, radial_course)
-        and _bearing_off_radial(pen.at, navaid, radial_course) <= JOINED_RADIAL_MAX_DEG
-    )
+    out already within its `JOINED_DEFLECTION` of the radial. A VCOA's route
+    sets out from a schematic point, so where it rolls out never shows that."""
+    if refusal.signature not in JOINED_DEFLECTION or pen.runway_course is None:
+        return False
+    along, across = along_across(sub(pen.at, navaid), radial_course)
+    return _within_deflection(along, across, *JOINED_DEFLECTION[refusal.signature])
 
 
-def _bearing_off_radial(at: Vec, navaid: Vec, radial_course: float) -> float:
-    """Degrees between the radial and the navaid's bearing to `at`, as a
-    course deviation indicator tuned to that radial would show it."""
-    along, across = along_across(sub(at, navaid), radial_course)
-    return math.degrees(math.atan2(abs(across), along))
+def _within_deflection(along: float, across: float, deg: float, nm: float) -> bool:
+    """Whether a course deviation indicator tuned to the radial shows a
+    point `along` it and `across` from it within `deg`, and it lies within
+    `nm` of the radial."""
+    return abs(across) <= min(nm, along * math.tan(math.radians(deg)))
 
 
 def _rounding_start[L: (Radial, HeadingAndRadial)](
@@ -1640,18 +1658,27 @@ def _intercept(
     return offset(start, heading, ahead)
 
 
-def _require_on_radial(at: Vec, navaid: Vec, radial_course: float, leg) -> None:
-    """Refuse to track a radial the route is not already established on."""
-    if not _on_radial(at, navaid, radial_course):
-        across = along_across(sub(at, navaid), radial_course)[1]
+def _join_radial(
+    pen: _Pen, leg: Radial | HeadingAndRadial, converging: bool = True
+) -> list[Vec]:
+    """Join the radial from a route on its track: where the route is, if
+    within `ON_RADIAL_TOLERANCE_NM` of the radial itself (not its extension
+    behind the navaid), else, if `converging`, by converging on it from
+    within half-scale of it, the deflection at which a pilot counts as
+    established on a course. Returns the points flown to join it; a route
+    farther off is refused."""
+    ctx = pen.ctx
+    navaid = ctx.xy(leg.navaid.ident)
+    along, across = along_across(sub(pen.at, navaid), _radial_true(ctx, leg))
+    if along >= 0 and abs(across) <= ON_RADIAL_TOLERANCE_NM:
+        return []
+    if not (
+        converging
+        and _within_deflection(along, across, HALF_SCALE_DEG, HALF_SCALE_MAX_NM)
+    ):
         raise Degenerate("off radial", f"{across:.2f} NM abeam: {leg!r}")
-
-
-def _on_radial(at: Vec, navaid: Vec, radial_course: float) -> bool:
-    """Whether `at` lies on the radial itself, not its extension behind the
-    navaid, within `ON_RADIAL_TOLERANCE_NM` of it."""
-    along, across = along_across(sub(at, navaid), radial_course)
-    return along >= 0 and abs(across) <= ON_RADIAL_TOLERANCE_NM
+    _converge_on_radial(pen, leg)
+    return [pen.at]
 
 
 def _track_radial(
