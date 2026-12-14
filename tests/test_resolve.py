@@ -166,6 +166,33 @@ class TestNavaids:
         assert point.position == navaid.position
         assert point.declination_east == pytest.approx(17.0)
 
+    @pytest.mark.parametrize(
+        ("charted", "nasr_type", "resolves"),
+        [
+            (NavaidType.VOR, "VOR/DME", True),
+            (NavaidType.DME, "VORTAC", True),
+            (NavaidType.VORTAC, "VOR/DME", False),
+            (NavaidType.VOR, "NDB", False),
+        ],
+    )
+    def test_charted_type_matches_a_facility_broadcasting_its_signals(
+        self, nasr_data, charted, nasr_type, resolves
+    ):
+        airport = nasr_data.airports["TPH"]
+        navaid = dataclasses.replace(nasr_data.navaids["TPH"][0], type=nasr_type)
+        data = dataclasses.replace(
+            nasr_data, navaids={**nasr_data.navaids, "TPH": (navaid,)}
+        )
+        procedure = _procedure_with_leg(Direct(NavaidRef("TPH", charted)))
+
+        if resolves:
+            assert resolve(procedure, airport, data).points["TPH"].position == (
+                navaid.position
+            )
+        else:
+            with pytest.raises(ResolveError):
+                resolve(procedure, airport, data)
+
     def test_unknown_navaid_raises_unresolved_ref(self, nasr_data):
         airport = nasr_data.airports["TPH"]
         procedure = _procedure_with_leg(Direct(NavaidRef("ZZZZZ")))

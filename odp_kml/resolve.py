@@ -24,6 +24,7 @@ from .procedure import (
     FixRef,
     HoldSpec,
     NavaidRef,
+    NavaidType,
     Procedure,
     Turn,
 )
@@ -32,6 +33,18 @@ from .resolved import ResolvedPoint, ResolvedProcedure, RunwayStart
 _MAX_RANGE_NM = 150.0
 _TEST_FACILITY_TYPE = "VOT"
 _FEET_PER_NM = 6076.11549
+
+# The signals each charted or NASR navaid type broadcasts.
+_SIGNALS: dict[str, frozenset[str]] = {
+    "VOR": frozenset({"VOR"}),
+    "VOR/DME": frozenset({"VOR", "DME"}),
+    "VORTAC": frozenset({"VOR", "DME", "TACAN"}),
+    "TACAN": frozenset({"DME", "TACAN"}),
+    "DME": frozenset({"DME"}),
+    "NDB": frozenset({"NDB"}),
+    "NDB/DME": frozenset({"NDB", "DME"}),
+    "MARINE NDB": frozenset({"NDB"}),
+}
 
 
 class ResolveError(Exception):
@@ -245,14 +258,15 @@ def _resolve_navaid(
 ) -> ResolvedPoint:
     """The single navaid within range named `ref`, with its own declination.
 
-    A VOR test facility (VOT) sharing the ident is never it: it has no
-    radials and is no fix to fly to.
+    A charted type matches any facility that broadcasts its signals, so
+    "FDK VOR" names the FDK VOR/DME. A VOR test facility (VOT) sharing the
+    ident is never it: it has no radials and is no fix to fly to.
     """
     matches = [
         navaid
         for navaid in data.navaids.get(ref.ident, ())
         if navaid.type != _TEST_FACILITY_TYPE
-        and (ref.type is None or navaid.type == ref.type.value)
+        and (ref.type is None or _broadcasts(navaid, ref.type))
         and distance_nm(airport.position, navaid.position) <= _MAX_RANGE_NM
     ]
     navaid = _pick_one(matches, ref.ident, "navaid not found", "navaid ambiguous")
@@ -262,6 +276,11 @@ def _resolve_navaid(
         else _wmm_declination(navaid.position)
     )
     return ResolvedPoint(ref.ident, navaid.position, declination)
+
+
+def _broadcasts(navaid: nasr.Navaid, charted: NavaidType) -> bool:
+    """Whether `navaid` broadcasts every signal its charted type names."""
+    return _SIGNALS[charted.value] <= _SIGNALS.get(navaid.type, frozenset())
 
 
 def _resolve_fix(
