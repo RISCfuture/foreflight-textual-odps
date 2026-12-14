@@ -26,14 +26,13 @@ TO_VOLUMES = (
     *(f"SE{n}" for n in range(1, 5)),
     *(f"SW{n}" for n in range(1, 5)),
 )
-NASR_GROUPS = ("APT", "NAV", "FIX", "HPF")
 PROBE_TIMEOUT = (5, 15)
 _FIRST_BYTE = {"Range": "bytes=0-0"}
 _POSTED = frozenset({HTTPStatus.OK, HTTPStatus.PARTIAL_CONTENT})
 
 
 def is_available(cycle: Cycle, *, session: requests.Session = http.SESSION) -> bool:
-    """True when the metafile, all 26 Takeoff-Minimums volumes and the four
+    """True when the metafile, all 26 Takeoff-Minimums volumes and the
     NASR zips for ``cycle`` are all posted."""
     return all(_is_posted(url, session) for url in _cycle_urls(cycle))
 
@@ -42,7 +41,7 @@ def _cycle_urls(cycle: Cycle) -> Iterator[str]:
     yield dtpp.metafile_url(cycle)
     for volume in TO_VOLUMES:
         yield dtpp.to_pdf_url(cycle, volume)
-    for group in NASR_GROUPS:
+    for group in nasr.GROUPS:
         yield nasr.group_url(cycle, group)
 
 

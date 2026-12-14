@@ -19,12 +19,7 @@ UNDERLINE = "\u0332"  # COMBINING LOW LINE under label altitudes
 
 
 def fixture_nasr() -> nasr.NasrData:
-    return nasr.load(
-        *(
-            FIXTURES / "nasr" / f"{group}_CSV.zip"
-            for group in ("APT", "NAV", "FIX", "HPF")
-        )
-    )
+    return nasr.load(*(FIXTURES / "nasr" / f"{group}_CSV.zip" for group in nasr.GROUPS))
 
 
 def fixture_metafile():

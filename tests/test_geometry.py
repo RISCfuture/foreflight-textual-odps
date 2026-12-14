@@ -17,6 +17,9 @@ from odp_kml.geometry import (
 )
 from odp_kml.minimums import ClimbGradient
 from odp_kml.procedure import (
+    AirwayIntercept,
+    AirwayLeg,
+    AirwayMea,
     Altitude,
     AltitudeKind,
     AtFix,
@@ -46,7 +49,13 @@ from odp_kml.procedure import (
     Turn,
     VcoaGroup,
 )
-from odp_kml.resolved import ResolvedPoint, ResolvedProcedure, RunwayStart
+from odp_kml.resolved import (
+    AirwayFix,
+    ResolvedAirway,
+    ResolvedPoint,
+    ResolvedProcedure,
+    RunwayStart,
+)
 from odp_kml.shapes import AirportDrawing, Label, Polyline, Style, Wedge
 
 AIRPORT = LatLon(38.5, -117.5)
@@ -84,6 +93,7 @@ def resolved(
     shared_tail=None,
     vcoa=(),
     holds=None,
+    airways=(),
 ) -> ResolvedProcedure:
     """A hand-built procedure at a flat test airport; defaults to RWY 36 at the field."""
     procedure = Procedure("TST", None, groups, shared_tail, vcoa)
@@ -97,7 +107,14 @@ def resolved(
         runways={r.runway: r for r in runways or (runway(),)},
         points={p.ident: p for p in points},
         published_holds=holds or {},
+        airways={a.ident: a for a in airways},
     )
+
+
+def airway(ident: str, *fixes: tuple[str, float, float], mea_ft=None):
+    """An unbroken airway through `fixes` (ident, x, y), at `mea_ft` both ways."""
+    run = tuple(AirwayFix(name, at(x, y), mea_ft, mea_ft) for name, x, y in fixes)
+    return ResolvedAirway(ident, (run,))
 
 
 def group(*legs, runways=("36",)) -> RunwayGroup:
@@ -433,18 +450,92 @@ def test_heading_with_no_terminator_is_held_until_the_tail_radial():
 
 @pytest.mark.parametrize(
     ("until", "end_nm", "terminator"),
-    [(feet(7000), 9.825, "7000'"), (Dme(NavaidRef("VOR"), 12.0), 12.0, "VOR 12 DME")],
+    [
+        (feet(7000), 9.825, "7000'"),
+        (Dme(NavaidRef("VOR"), 12.0), 12.0, "VOR 12 DME"),
+        (AirwayMea(), 9.825, "MEA"),
+    ],
 )
 def test_radial_outbound_tracks_the_radial_to_its_terminator(until, end_nm, terminator):
     leg = Radial(NavaidRef("VOR"), 360 - int(VARIATION), outbound=True, until=until)
+    north = airway("V1", ("VOR", 0.0, 0.0), ("NORTH", 0.0, 40.0), mea_ft=7000)
 
-    drawing = draw(resolved(group(leg), points=(point("VOR", 0.0, 0.0, VARIATION),)))
+    drawing = draw(
+        resolved(
+            group(leg), points=(point("VOR", 0.0, 0.0, VARIATION),), airways=(north,)
+        )
+    )
 
     end = (0.0, end_nm)
     assert route_vertices(drawing)[-1] == pytest.approx(end, abs=1e-6)
     placed = {lbl.text: xy(lbl.at) for lbl in labels(drawing)}
     assert placed[terminator] == pytest.approx(end, abs=1e-6)
     assert f"VOR R-{360 - int(VARIATION):03d}" in placed
+
+
+NORTH_AT_5 = airway("V1", ("S", 5.0, -20.0), ("N", 5.0, 30.0))
+
+
+@pytest.mark.parametrize(
+    ("airways", "signature"),
+    [
+        ((NORTH_AT_5,), None),
+        ((NORTH_AT_5, airway("T1", ("S", 5.2, -20.0), ("N", 5.2, 30.0))), None),
+        (
+            (NORTH_AT_5, airway("T1", ("S", 6.0, -20.0), ("N", 6.0, 30.0))),
+            "joint airways apart",
+        ),
+        (
+            (airway("V1", ("S", -5.0, -20.0), ("N", -5.0, 30.0)),),
+            "airway not intercepted",
+        ),
+    ],
+    ids=["one", "joint", "joint apart", "behind"],
+)
+def test_heading_to_intercept_an_airway_ends_where_it_crosses(airways, signature):
+    idents = tuple(a.ident for a in airways)
+    leg = ClimbHeading(magnetic(45), AirwayIntercept(idents))
+    procedure = resolved(group(leg), airways=airways)
+
+    if signature is not None:
+        with pytest.raises(Degenerate) as raised:
+            draw(procedure)
+        assert raised.value.signature == signature
+        return
+    drawing = draw(procedure)
+    end = route_vertices(drawing)[-1]
+    assert end[0] == pytest.approx(5.0, abs=1e-6)
+    assert "/".join(idents) in {lbl.text for lbl in labels(drawing)}
+
+
+@pytest.mark.parametrize(
+    ("bound", "signature"),
+    [
+        (Compass8.E, None),
+        (Compass8.W, "fix not on the airway"),
+        (Compass8.N, "airway direction of flight"),
+    ],
+)
+def test_airway_leg_follows_its_points_the_way_it_is_bound(bound, signature):
+    v1 = airway(
+        "V1",
+        ("WEST", -10.0, 10.0),
+        ("VOR", 0.0, 10.0),
+        ("MID", 10.0, 11.0),
+        ("END", 20.0, 10.0),
+    )
+    legs = (Direct(NavaidRef("VOR")), AirwayLeg(("V1",), bound, AtFix(FixRef("END"))))
+    places = (point("VOR", 0.0, 10.0), point("END", 20.0, 10.0))
+    procedure = resolved(group(*legs), points=places, airways=(v1,))
+
+    if signature is not None:
+        with pytest.raises(Degenerate) as raised:
+            draw(procedure)
+        assert raised.value.signature == signature
+        return
+    *_, mid, end = route_vertices(draw(procedure))
+    assert mid == pytest.approx((10.0, 11.0), abs=1e-6)
+    assert end == pytest.approx((20.0, 10.0), abs=1e-6)
 
 
 @pytest.mark.parametrize(("turns", "side"), [(Turn.RIGHT, 1), (Turn.LEFT, -1)])

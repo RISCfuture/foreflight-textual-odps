@@ -124,7 +124,26 @@ class CrossRadial:
     radial: int
 
 
-Until = Altitude | EnrouteAltitude | AtFix | Dme | CrossRadial
+@dataclasses.dataclass(frozen=True)
+class AirwayIntercept:
+    """A leg ends on reaching an airway: "heading 230° to intercept V-23/T-261".
+
+    `airways` are the designators as printed, one for each airway of a joint
+    one (``("V107", "V301")`` for "V107-301").
+    """
+
+    airways: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class AirwayMea:
+    """A radial leg ends at the MEA of the airway running along the radial:
+    "CIM VORTAC R-040 northeast bound to airway MEA"."""
+
+
+Until = (
+    Altitude | EnrouteAltitude | AtFix | Dme | CrossRadial | AirwayIntercept | AirwayMea
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -218,7 +237,8 @@ class Radial:
     way to a fix or DME distance that ends the leg: "to 3000 via FSM R-064 to
     FSM VORTAC". `intercept` marks a radial joined on no printed heading
     ("climbing left turn to intercept PUB R-274"), rather than one the
-    aircraft is already on.
+    aircraft is already on. `airways` are those printed as running along
+    the radial: "PXR R-260 (V16)".
     """
 
     navaid: NavaidRef
@@ -228,14 +248,15 @@ class Radial:
     speed: SpeedRestriction | None = None
     altitude: Altitude | None = None
     intercept: bool = False
+    airways: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
 class HeadingAndRadial:
     """Fly a heading until intercepting a navaid's radial.
 
-    `altitude` is as for `Radial`: "to 6000 via heading 310° and ENI R-073 to
-    ENI VORTAC".
+    `altitude` and `airways` are as for `Radial`: "to 6000 via heading 310°
+    and ENI R-073 to ENI VORTAC".
     """
 
     heading: int
@@ -245,6 +266,7 @@ class HeadingAndRadial:
     until: Until | None = None
     speed: SpeedRestriction | None = None
     altitude: Altitude | None = None
+    airways: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -302,6 +324,25 @@ class CrossAt:
 
 
 @dataclasses.dataclass(frozen=True)
+class AirwayLeg:
+    """Fly an airway from the fix the route has reached, in a direction of
+    flight, to a fix on it: "westbound on V326 to GINNA"."""
+
+    airways: tuple[str, ...]
+    bound: Compass8
+    until: AtFix
+
+
+@dataclasses.dataclass(frozen=True)
+class AirwayAlternatives:
+    """Fly whichever of the airway legs is assigned, each from the fix the
+    route has reached: "westbound on V326 to GINNA or eastbound on V186 to
+    DARTS". Nothing is flown after it."""
+
+    legs: tuple[AirwayLeg, ...]
+
+
+@dataclasses.dataclass(frozen=True)
 class Thence:
     """A no-op leg marking a transition to the shared tail."""
 
@@ -330,6 +371,8 @@ BranchLeg = (
     | ClimbInHold
     | ProceedOnCourse
     | CrossAt
+    | AirwayLeg
+    | AirwayAlternatives
     | Thence
     | GraphicDeparture
 )

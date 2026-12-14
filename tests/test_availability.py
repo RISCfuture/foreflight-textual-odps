@@ -43,7 +43,7 @@ def test_available_when_every_probe_succeeds():
     assert dtpp.metafile_url(CYCLE) in urls
     assert dtpp.to_pdf_url(CYCLE, "SW4") in urls
     assert nasr.group_url(CYCLE, "HPF") in urls
-    assert len(urls) == 1 + 26 + 4
+    assert len(urls) == 1 + 26 + len(nasr.GROUPS)
     assert all(headers == {"Range": "bytes=0-0"} for _, headers in session.probes)
 
 

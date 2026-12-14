@@ -11,8 +11,9 @@ from pygeomag import GeoMag, calculate_decimal_year
 
 from odp_kml import nasr
 from odp_kml.findings import Kind
-from odp_kml.geo import LatLon, distance_nm
+from odp_kml.geo import LatLon, destination, distance_nm
 from odp_kml.procedure import (
+    AirwayMea,
     Altitude,
     AltitudeKind,
     ClimbInHold,
@@ -24,6 +25,7 @@ from odp_kml.procedure import (
     NavaidRef,
     NavaidType,
     Procedure,
+    Radial,
     RunwayGroup,
     Thence,
     Turn,
@@ -38,12 +40,7 @@ _FEET_PER_NM = 6076.11549
 
 @pytest.fixture(scope="module")
 def nasr_data() -> nasr.NasrData:
-    return nasr.load(
-        FIXTURES / "APT_CSV.zip",
-        FIXTURES / "NAV_CSV.zip",
-        FIXTURES / "FIX_CSV.zip",
-        FIXTURES / "HPF_CSV.zip",
-    )
+    return nasr.load(*(FIXTURES / f"{group}_CSV.zip" for group in nasr.GROUPS))
 
 
 def _airport(
@@ -391,6 +388,48 @@ class TestHolds:
 
         assert excinfo.value.kind == Kind.HOLD_AMBIGUOUS
         assert excinfo.value.signature == "hold record unparseable"
+
+
+def _airway_east_of_vny(nasr_data: nasr.NasrData) -> nasr.NasrData:
+    """`nasr_data` with a hand-built airway V999 leaving VNY on true course
+    100° for 20 NM."""
+    (vny,) = nasr_data.navaids["VNY"]
+    far = destination(vny.position, 100.0, 20.0)
+    points = (
+        nasr.AirwayPoint("VNY", vny.position, 5000, 5000, False),
+        nasr.AirwayPoint("XXX", far, None, None, True),
+    )
+    return dataclasses.replace(
+        nasr_data, airways={"V999": (nasr.Airway("V999", "C", points),)}
+    )
+
+
+class TestAirways:
+    @pytest.mark.parametrize(
+        ("radial", "airways", "until", "signature"),
+        [
+            (85, ("V999",), None, None),
+            (95, ("V999",), None, "radial off its airway"),
+            (85, (), AirwayMea(), None),
+            (200, (), AirwayMea(), "no airway along the radial"),
+        ],
+        ids=["printed airway", "off it", "MEA airway", "no MEA airway"],
+    )
+    def test_radial_must_run_along_its_airway(
+        self, nasr_data, radial, airways, until, signature
+    ):
+        airport = _airport("VNY", LatLon(34.2098, -118.4899), 802.0, 14.0)
+        vny = NavaidRef("VNY", NavaidType.VOR_DME)
+        leg = Radial(vny, radial, outbound=True, until=until, airways=airways)
+        procedure = _procedure_with_leg(leg)
+        data = _airway_east_of_vny(nasr_data)
+
+        if signature is None:
+            assert "V999" in resolve(procedure, airport, data).airways
+        else:
+            with pytest.raises(ResolveError) as excinfo:
+                resolve(procedure, airport, data)
+            assert excinfo.value.signature == signature
 
 
 class TestAirportVariation:

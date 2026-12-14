@@ -13,6 +13,10 @@ from collections.abc import Mapping, Sequence
 from typing import TypeGuard
 
 from .procedure import (
+    AirwayAlternatives,
+    AirwayIntercept,
+    AirwayLeg,
+    AirwayMea,
     Altitude,
     AltitudeKind,
     AtFix,
@@ -108,6 +112,10 @@ BOUND_WORDS = {
     f"{word}bound": point for word, point in COMPASS_WORDS.items() if len(word) > 2
 }
 _BOUND_TOLERANCE_DEG = 67.5
+# An airway designator: "V23", "T261", or its letter apart from the number
+# ("V-23").
+_AIRWAY = re.compile(r"[VTJQ]\d+")
+_AIRWAY_LETTERS = frozenset("VTJQ")
 
 
 class LegParser(TokenStream):
@@ -129,7 +137,7 @@ class LegParser(TokenStream):
 
     def _legs(self, legs: list[Leg]) -> tuple[Leg, ...]:
         """legs := leg ((separator leg) | before | speed | and-hold
-                   | fix-crossing | upon-reaching | same-radial)*
+                   | fix-crossing | upon-reaching | same-radial | fix-altitude)*
                    ("." | thence | ↓)
 
         ↓: the legs also end, unconsumed, where an inline VCOA alternative
@@ -176,18 +184,44 @@ class LegParser(TokenStream):
             elif legs and self._peek_same_radial(legs[-1]):
                 legs[-1] = self._same_radial(legs[-1])
                 self._last_fix = end_fix(legs[-1])
+            elif legs and self._peek_fix_altitude(legs[-1]):
+                self._append(legs, self._fix_altitude(legs[-1]))
             else:
-                self._reject_airway_routing()
                 self._leg_separator(required=bool(legs))
                 self._append(legs, self._next_leg(legs))
 
     def _accept_on_course(self) -> bool:
-        """on-course := "proceed on course" | "on assigned route", a leg that
-        leaves the procedure as "before proceeding on course" does: "..., then
-        proceed on course.", "...; then on assigned route."."""
-        return self._accept("proceed", "on", "course") or self._accept(
-            "on", "assigned", "route"
+        """on-course := "proceed on course" [climb-altitude]
+        | "on course" climb-altitude | "on assigned route", a leg that leaves
+        the procedure as "before proceeding on course" does: "..., then
+        proceed on course.", "...; then on assigned route.", "..., then on
+        course to assigned altitude."."""
+        if self._accept("proceed", "on", "course"):
+            self._accept_climb_altitude()
+            return True
+        if self._peek("on", "course") and self._peek_climb_altitude(2):
+            self._expect("on", "course")
+            self._accept_climb_altitude()
+            return True
+        return self._accept("on", "assigned", "route")
+
+    def _peek_climb_altitude(self, offset: int = 0) -> bool:
+        return self._peek("to", "assigned", "altitude", offset=offset) or (
+            self._peek("to", offset=offset) and self._peek_enroute(offset + 1)
         )
+
+    def _accept_climb_altitude(self) -> None:
+        """climb-altitude := "to" ([enroute "or"] "assigned altitude" | enroute),
+        the altitude a climb on course goes on to, which changes nothing
+        drawn: "to assigned altitude", "to MEA or assigned altitude"."""
+        if not self._peek_climb_altitude():
+            return
+        start = self._position()
+        self._expect("to")
+        if self._accept("assigned", "altitude"):
+            return
+        self._enroute(AltitudeKind.TO, start)
+        self._accept("or", "assigned", "altitude")
 
     def _ends_on_course_unpunctuated(self, legs: list[Leg]) -> bool:
         """A route that goes on course may omit its period where the text ends
@@ -301,23 +335,10 @@ class LegParser(TokenStream):
             for lead in (("or",), (",", "or"), (";", "or"), (",",))
         )
 
-    def _reject_airway_routing(self) -> None:
-        """``then westbound on V326 to GINNA`` routes along an airway."""
-        offset = 1 if self._peek(",") else 0
-        bound = self._token(offset + 1)
-        if (
-            self._peek("then", offset=offset)
-            and bound is not None
-            and bound.lower.endswith("bound")
-            and self._peek("on", offset=offset + 2)
-        ):
-            self._index += offset
-            raise self._error(f'unsupported routing "then {bound.lower} on"')
-
     def _leg(self) -> Leg:
         """leg := climbing-heading | fly-heading | climbing-turn | climb
         | continue-climb | proceed | direct | bare-turn | cross-at | if-required
-        | on-route | intercept
+        | on-route | intercept | airway-legs
 
         climbing-heading := "climbing" ["on"] (heading-range | heading-leg), a
         climb on a heading with no turn: "climbing on heading 175° to 4200".
@@ -355,6 +376,8 @@ class LegParser(TokenStream):
             return self._on_route()
         if self._peek_any_of(_INTERCEPT_WORDS):
             return self._intercept()
+        if self._peek_airway_leg():
+            return self._airway_legs()
         raise self._unmatched()
 
     def _peek_climbing_heading(self) -> bool:
@@ -365,6 +388,30 @@ class LegParser(TokenStream):
         """cross-at := "cross" target altitude-constraint"""
         self._expect("cross")
         return CrossAt(self._target(), self._altitude_constraint())
+
+    def _peek_fix_altitude(self, last: Leg) -> bool:
+        """An altitude straight after a leg flown to a fix, at or to which
+        the fix is crossed: ``at or above MEA``, ``to MEA``."""
+        if isinstance(last, ClimbInHold | CrossAt) or end_fix(last) is None:
+            return False
+        if self._peek("to"):
+            return self._peek_enroute(1)
+        return self._peek("at") and (
+            self._peek("or", offset=1) or self._peek_integer(1) or self._peek_enroute(1)
+        )
+
+    def _fix_altitude(self, last: Leg) -> CrossAt:
+        """fix-altitude := altitude-constraint | "to" enroute, crossing the
+        fix the last leg flew to: "direct OSI VOR/DME at or above MEA for
+        direction of flight", "IDA VOR/DME R-015 to RIGBY INT to MEA for
+        route of flight". An altitude figure after "to" is the leg's own
+        (`_altitude_after_fix`)."""
+        fix = end_fix(last)
+        if not self._peek("to"):
+            return CrossAt(fix, self._altitude_constraint())
+        start = self._position()
+        self._expect("to")
+        return CrossAt(fix, self._enroute(AltitudeKind.TO, start))
 
     def _peek_fix_crossing(self) -> bool:
         offset = 1 if self._peek(",") else 0
@@ -457,7 +504,8 @@ class LegParser(TokenStream):
     def _next_leg(self, legs: Sequence[Leg]) -> Leg:
         """The leg flown after `legs`. A route that ends on course ("... before
         turning right") has none: where the turn leaves the aircraft is not
-        known, so a leg read after it is refused."""
+        known, so a leg read after it is refused; nor does one that ends on
+        airway alternatives, which end apart."""
         start = self._index
         leg = self._leg()
         if ends_on_course(legs):
@@ -466,20 +514,48 @@ class LegParser(TokenStream):
         if legs and isinstance(legs[-1], SectorBranch):
             self._index = start
             raise self._error("leg after a sector branch")
+        if legs and isinstance(legs[-1], AirwayAlternatives):
+            self._index = start
+            raise self._error("leg after airway alternatives")
         return leg
 
     def _peek_if_required(self) -> bool:
-        return self._peek("if", "required", "continue", "climb") or self._peek(
-            "if", "required", ",", "continue", "climb"
+        condition = self._if_condition_length()
+        return bool(condition) and (
+            self._peek("continue", "climb", offset=condition)
+            or self._peek(",", "continue", "climb", offset=condition)
         )
 
-    def _if_required(self) -> ClimbInHold:
-        """if-required := "if required" [","] continue-climb
+    def _if_condition_length(self) -> int:
+        """How many words of ``"if required"`` or ``"if not at" (nnnn |
+        enroute)`` come next; 0 for neither."""
+        if self._peek("if", "required"):
+            return 2
+        if not self._peek("if", "not", "at"):
+            return 0
+        if self._peek_integer(3):
+            return 4
+        if not self._peek_enroute(3):
+            return 0
+        start = self._index
+        self._index += 3
+        try:
+            self._enroute(AltitudeKind.AT, self._position())
+            return self._index - start
+        except ParseError:
+            return 0
+        finally:
+            self._index = start
+
+    def _if_required(self) -> Direct | ClimbInHold | ProceedOnCourse:
+        """if-required := ("if required" | "if not at" (nnnn | enroute)) [","]
+        continue-climb
 
         A climb in a hold ends once its altitude is reached, so "If required,
-        continue climb in ABQ VORTAC holding pattern ..." is that climb.
+        continue climb in ABQ VORTAC holding pattern ..." is that climb, as is
+        "if not at MEA continue climb in RIGBY INT holding pattern ...".
         """
-        self._expect("if", "required")
+        self._index += self._if_condition_length()
         self._accept(",")
         return self._continue_climb()
 
@@ -882,7 +958,8 @@ class LegParser(TokenStream):
         return True
 
     def _climb(self) -> Leg:
-        """climb := "climb" ("on course" | direct | in-hold | straight-ahead
+        """climb := "climb" ("on course" [climb-altitude] | direct | in-hold
+        | straight-ahead
         | [to-altitude] ["on"|"via"] (runway-heading | heading-range
           | heading-leg | radial-leg))
 
@@ -895,6 +972,7 @@ class LegParser(TokenStream):
         """
         self._expect("climb")
         if self._accept("on", "course"):
+            self._accept_climb_altitude()
             return ProceedOnCourse()
         if self._peek("direct"):
             return self._direct()
@@ -950,14 +1028,20 @@ class LegParser(TokenStream):
         self._accept("straight", "ahead")
         return StraightAhead(self._to_altitude())
 
-    def _continue_climb(self) -> Direct | ClimbInHold:
-        """continue-climb := continue-climb-words (direct | climb-in-hold-rest)
+    def _continue_climb(self) -> Direct | ClimbInHold | ProceedOnCourse:
+        """continue-climb := continue-climb-words (direct
+        | "on course" [climb-altitude] | climb-in-hold-rest)
 
-        e.g. "Continue climb to 13000 in RLG holding pattern (...)".
+        e.g. "Continue climb to 13000 in RLG holding pattern (...)", or
+        "continue climb on course to MEA or assigned altitude", which
+        leaves the procedure as "proceed on course" does.
         """
         self._expect_continue_climb()
         if self._peek("direct"):
             return self._direct()
+        if self._accept("on", "course"):
+            self._accept_climb_altitude()
+            return ProceedOnCourse()
         return self._climb_in_hold_rest()
 
     def _continue_climb_in_hold(self) -> ClimbInHold:
@@ -1146,7 +1230,8 @@ class LegParser(TokenStream):
 
     def _heading_leg(self) -> ClimbHeading | HeadingAndRadial:
         """heading-leg := heading ["from" "DER"] [("and" ["on"] | "to"
-        ("intercept" | "join")) radial-course [altitude-before-fix]]
+        ("intercept" | "join")) radial-course [altitude-before-fix]
+        | "to" ("intercept" | "join") airways]
         [until | "," "climbing" to-altitude]
 
         "From DER" says where the heading is flown from, as after a heading
@@ -1163,6 +1248,8 @@ class LegParser(TokenStream):
         if self._peek_to_intercept():
             self._expect("to")
             self._expect_any(*_INTERCEPT_WORDS)
+            if self._peek_airway():
+                return ClimbHeading(heading, AirwayIntercept(self._airways()))
             return self._heading_and_radial(heading, self._and_fly_on())
         until = self._until()
         if (
@@ -1189,12 +1276,12 @@ class LegParser(TokenStream):
     def _heading_and_radial(
         self, heading: int, sense: bool | None = None
     ) -> HeadingAndRadial:
-        navaid, radial, direction = self._radial_course()
+        navaid, radial, direction, airways = self._radial_course()
         direction = self._one_sense(sense, direction)
         altitude, until = self._radial_end(navaid)
         outbound = self._outbound(direction, navaid, until)
         return HeadingAndRadial(
-            heading, navaid, radial, outbound, until, altitude=altitude
+            heading, navaid, radial, outbound, until, altitude=altitude, airways=airways
         )
 
     def _with_altitude[L: Direct | Radial | HeadingAndRadial](
@@ -1214,13 +1301,15 @@ class LegParser(TokenStream):
         outbound. `sense` is one printed before the radial ("track outbound
         on HOM VOR/DME R-210").
         """
-        navaid, radial, direction = self._radial_course()
+        navaid, radial, direction, airways = self._radial_course()
         direction = self._one_sense(sense, direction)
         if direction is None and self._just_reached(navaid):
             direction = True
         altitude, until = self._radial_end(navaid)
         outbound = self._outbound(direction, navaid, until)
-        return Radial(navaid, radial, outbound, until, altitude=altitude)
+        return Radial(
+            navaid, radial, outbound, until, altitude=altitude, airways=airways
+        )
 
     def _one_sense(self, before: bool | None, after: bool | None) -> bool | None:
         """A radial's sense, printed before it or after it but not both ways."""
@@ -1230,8 +1319,8 @@ class LegParser(TokenStream):
 
     def _radial_end(self, navaid: NavaidRef) -> tuple[Altitude | None, Until | None]:
         """radial-end := [altitude-before-fix] (fix-to-cross | [[","] ["then"]
-        (fix-distance | until) [altitude-after-fix]]), the comma or "then"
-        only before the radial's own navaid
+        (fix-distance | until) [altitude-after-fix]]) | "to airway MEA", the
+        comma or "then" only before the radial's own navaid
 
         Returns the altitude climbed to on the way and the terminator. Past
         a fix or DME distance, a trailing altitude ("R-090 to VXV VORTAC to
@@ -1240,6 +1329,8 @@ class LegParser(TokenStream):
         DDY VOR/DME", "R-090 then to VXV VORTAC"), is where the radial ends:
         nothing but the radial leads to it.
         """
+        if self._accept("to", "airway", "mea"):
+            return None, AirwayMea()
         altitude = self._altitude_before_fix()
         if (crossed := self._fix_to_cross()) is not None:
             return altitude, AtFix(crossed)
@@ -1354,18 +1445,32 @@ class LegParser(TokenStream):
         self._expect("on")
         return sense
 
-    def _radial_course(self) -> tuple[NavaidRef, int, bool | None]:
-        """radial-course := ["the"] navaid "R-nnn" ["outbound" | "inbound"]"""
+    def _radial_course(self) -> tuple[NavaidRef, int, bool | None, tuple[str, ...]]:
+        """radial-course := ["the"] navaid "R-nnn" ["(" airways ")"]
+        ["outbound" | "inbound" | bound]
+
+        Returns the navaid, the radial, its sense if printed, and the airways
+        printed as running along it ("PXR R-260 (V16) westbound").
+        """
         self._accept("the")
         navaid = self._navaid()
         radial = self._radial()
+        airways = self._radial_airways()
         if self._accept("outbound"):
-            return navaid, radial, True
+            return navaid, radial, True, airways
         if self._accept("inbound"):
-            return navaid, radial, False
+            return navaid, radial, False, airways
         if self._peek_bound():
-            return navaid, radial, self._bound_outbound(radial)
-        return navaid, radial, None
+            return navaid, radial, self._bound_outbound(radial), airways
+        return navaid, radial, None, airways
+
+    def _radial_airways(self) -> tuple[str, ...]:
+        if not (self._peek("(") and self._peek_airway(1)):
+            return ()
+        self._expect("(")
+        airways = self._airways()
+        self._expect(")")
+        return airways
 
     def _bound_outbound(self, radial: int) -> bool:
         """A direction of flight printed after the radial in place of "inbound"
@@ -1421,6 +1526,73 @@ class LegParser(TokenStream):
         if direction is not None:
             return direction
         return False if to_navaid else None
+
+    # --- Airways -----------------------------------------------------------
+
+    def _peek_airway(self, offset: int = 0) -> bool:
+        token = self._token(offset)
+        if token is None:
+            return False
+        return bool(_AIRWAY.fullmatch(token.text)) or (
+            token.text in _AIRWAY_LETTERS
+            and self._peek("-", offset=offset + 1)
+            and self._peek_integer(offset + 2)
+        )
+
+    def _airways(self) -> tuple[str, ...]:
+        """airways := joint-airway ("/" joint-airway)*, airways sharing one
+        course: "V-23/T-261"."""
+        airways = self._joint_airway()
+        while self._peek("/") and self._peek_airway(1):
+            self._expect("/")
+            airways += self._joint_airway()
+        return airways
+
+    def _joint_airway(self) -> tuple[str, ...]:
+        """joint-airway := designator ("-" nnn)*, each number another airway
+        of the designator's letter: "V107-301" is V107 and V301.
+
+        designator := "V23" | "V" "-" nnn, and so for T, J and Q.
+        """
+        if not self._peek_airway():
+            raise self._unmatched()
+        token = self._next()
+        if _AIRWAY.fullmatch(token.text):
+            first = token.text
+        else:
+            self._expect("-")
+            first = f"{token.text}{self._integer()}"
+        airways = [first]
+        while self._peek("-") and self._peek_integer(1):
+            self._expect("-")
+            airways.append(f"{first[0]}{self._integer()}")
+        return tuple(airways)
+
+    def _peek_airway_leg(self, offset: int = 0) -> bool:
+        """``westbound on V326``."""
+        token = self._token(offset)
+        if token is None or not self._peek_bound(offset):
+            return False
+        on = offset + (1 if token.lower in BOUND_WORDS else 2)
+        return self._peek("on", offset=on) and self._peek_airway(on + 1)
+
+    def _airway_legs(self) -> AirwayLeg | AirwayAlternatives:
+        """airway-legs := airway-leg ("or" airway-leg)*, one airway leg or
+        alternatives each flown from where the route has reached: "westbound
+        on V326 to GINNA or eastbound on V186 to DARTS"."""
+        legs = [self._airway_leg()]
+        while self._peek("or") and self._peek_airway_leg(1):
+            self._expect("or")
+            legs.append(self._airway_leg())
+        return legs[0] if len(legs) == 1 else AirwayAlternatives(tuple(legs))
+
+    def _airway_leg(self) -> AirwayLeg:
+        """airway-leg := bound "on" airways "to" target"""
+        bound = self._bound()
+        self._expect("on")
+        airways = self._airways()
+        self._expect("to")
+        return AirwayLeg(airways, bound, AtFix(self._target()))
 
     # --- Leg terminators ---------------------------------------------------
 

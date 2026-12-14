@@ -15,6 +15,7 @@ from collections.abc import Sequence
 
 from .geo import LocalPlane, distance_nm, heading_to_unit, magnetic_to_true
 from .labels import (
+    airway_label,
     dme_label,
     fits,
     format_altitude,
@@ -47,6 +48,10 @@ from .plane import (
     wrap180,
 )
 from .procedure import (
+    AirwayAlternatives,
+    AirwayIntercept,
+    AirwayLeg,
+    AirwayMea,
     Altitude,
     AtFix,
     ClimbHeading,
@@ -73,7 +78,7 @@ from .procedure import (
     Turn,
     VcoaGroup,
 )
-from .resolved import ResolvedProcedure, RunwayStart
+from .resolved import RADIAL_ALONG_AIRWAY_DEG, ResolvedProcedure, RunwayStart
 from .shapes import AirportDrawing, Label, Polyline, Style, Wedge
 
 __all__ = [
@@ -106,6 +111,8 @@ HALF_SCALE_DEG = 5.0
 HALF_SCALE_MAX_NM = 2.0
 ON_TRACK_DEG = 1.0
 ARRIVAL_TOLERANCE_NM = 0.01
+AIRWAY_POINT_TOLERANCE_NM = 0.1
+AIRWAY_BOUND_TOLERANCE_DEG = 67.5
 HOLD_HIGH_ALTITUDE_FT = 14000
 HOLD_LEG_MINUTES_LOW = 1.0
 HOLD_LEG_MINUTES_HIGH = 1.5
@@ -700,6 +707,8 @@ def _draw_legs(pen: _Pen, legs: tuple[Leg, ...], direction: Turn | None = None) 
     pen.ctx.group = pen.group
     for index, leg in enumerate(legs):
         start, course = pen.at, pen.course
+        if isinstance(leg, AirwayAlternatives) and legs[index + 1 :]:
+            raise Degenerate("leg after airway alternatives", repr(legs[index + 1]))
         _draw_leg(pen, leg, direction if index == 0 else None)
         pen.straight_out &= _keeps_to_runway_course(leg)
         if not isinstance(leg, Thence):
@@ -783,6 +792,10 @@ def _draw_leg(pen: _Pen, leg: Leg, direction: Turn | None) -> None:
             _cross_at(pen, leg)
         case SectorBranch():
             _sector_branch(pen, leg)
+        case AirwayLeg():
+            _airway_leg(pen, leg)
+        case AirwayAlternatives():
+            _airway_alternatives(pen, leg)
         case Thence():
             pass
         case _:
@@ -845,6 +858,9 @@ def _climb_course(
         case Altitude():
             _require_climb(pen, leg.until)
             straight = max(0.0, pen.altitude_leg_nm(leg.until.feet) - pen.along_nm)
+        case AirwayIntercept():
+            _heading_to_airway(pen, leg.until, points, name, heading_text, side)
+            return
         case _:
             _unsupported(leg)
     turn_end = pen.at
@@ -895,10 +911,9 @@ def _sector_branch(pen: _Pen, leg: SectorBranch) -> None:
     along them, for `lay_out_wedges` to draw once the airport's other
     shapes are known, then the other branch flown on from the fix.
 
-    The route has reached the fix where it ends at it, or abeam it within
-    `ON_RADIAL_TOLERANCE_NM`, where a radial flown to the fix ends, and a
-    straight line then joins it to the fix. Both branches set out from the
-    fix itself, on the course the route arrived on.
+    The route must have reached the fix (`_reached`), and is joined to it
+    from abeam. Both branches set out from the fix itself, on the course the
+    route arrived on.
 
     Radials take the navaid's own declination, headings the airport's
     variation. A label that would not show whole is refused rather than
@@ -906,15 +921,12 @@ def _sector_branch(pen: _Pen, leg: SectorBranch) -> None:
     """
     ctx = pen.ctx
     fix = ctx.xy(leg.fix.ident)
-    along, across = along_across(sub(fix, pen.at), pen.course)
-    if abs(along) > ARRIVAL_TOLERANCE_NM or abs(across) > ON_RADIAL_TOLERANCE_NM:
+    if not _reached(pen, fix):
         away = distance(pen.at, fix)
         raise Degenerate(
             "sector branch away from its fix", f"{leg.fix.ident} {away:.2f} NM away"
         )
-    if distance(pen.at, fix) > ARRIVAL_TOLERANCE_NM:
-        ctx.polyline(f"{pen.name}: to {leg.fix.ident}", Style.ROUTE, [pen.at, fix])
-    pen.at = fix
+    _join_from_abeam(pen, fix, leg.fix.ident)
     phrases = sector_branch_phrases(leg)
     if not all(map(fits, phrases)):
         raise Degenerate("sector branch label too long", " ".join(phrases))
@@ -1394,11 +1406,7 @@ def _direct(pen: _Pen, leg: Direct, direction: Turn | None) -> None:
     ident = leg.target.ident
     name = _leg_name(pen, direction, f"direct {ident}")
     target = ctx.xy(ident)
-    side = _turn_side(pen, target, direction)
-    centre = offset(pen.at, pen.course + 90 * side, ctx.radius)
-    tangent = _tangent_point(centre, ctx.radius, target, side, leg)
-    points, _ = pen.turn_onto(bearing(centre, tangent) + 90 * side, _turn(side))
-    _require_length(distance(tangent, target), leg)
+    points = _turn_toward(pen, target, direction, leg)
     pen.straight_to(target)
     ctx.polyline(name, Style.ROUTE, [*points, target])
     _arrowhead(pen, name, Style.ROUTE, target, pen.course)
@@ -1408,6 +1416,18 @@ def _direct(pen: _Pen, leg: Direct, direction: Turn | None) -> None:
         _offset_label(
             pen, format_altitude(leg.altitude, ctx.params.label_style), target, 0
         )
+
+
+def _turn_toward(pen: _Pen, target: Vec, direction: Turn | None, leg) -> list[Vec]:
+    """Arc from the current course onto the tangent line through `target`;
+    return the arc's vertices, from the current position."""
+    ctx = pen.ctx
+    side = _turn_side(pen, target, direction)
+    centre = offset(pen.at, pen.course + 90 * side, ctx.radius)
+    tangent = _tangent_point(centre, ctx.radius, target, side, leg)
+    points, _ = pen.turn_onto(bearing(centre, tangent) + 90 * side, _turn(side))
+    _require_length(distance(tangent, target), leg)
+    return points
 
 
 def _turn_side(pen: _Pen, target: Vec, direction: Turn | None) -> int:
@@ -1764,7 +1784,7 @@ def _track_radial(
     navaid = ctx.xy(leg.navaid.ident)
     joined = pen.at
     end = _tracking_end(pen, leg, navaid)
-    if not isinstance(leg.until, Altitude):
+    if not isinstance(leg.until, Altitude | AirwayMea):
         _require_length(along_across(sub(end, joined), pen.course)[0], leg)
     pen.straight_to(end)
     ctx.polyline(name, Style.ROUTE, [*points, end])
@@ -1789,6 +1809,8 @@ def _terminator_label(ctx: _Context, until) -> str | None:
             return format_altitude(until, ctx.params.label_style)
         case Dme():
             return dme_label(until)
+        case AirwayMea():
+            return "MEA"
     return None
 
 
@@ -1812,14 +1834,81 @@ def _tracking_end(pen: _Pen, leg: Radial | HeadingAndRadial, navaid: Vec) -> Vec
                 _require_at(ctx, fix.ident, end, leg)
             return end
         case Altitude(feet=feet):
-            remaining = pen.altitude_leg_nm(feet) - pen.along_nm
-            if remaining <= 0:
-                return pen.at
-            end = offset(pen.at, pen.course, remaining)
+            end = _climbed_to(pen, feet)
             if not leg.outbound and along_across(sub(navaid, end), pen.course)[0] < 0:
                 _unsupported(leg)
             return end
+        case AirwayMea() if leg.outbound:
+            return _airway_mea_end(pen, leg, navaid)
     _unsupported(leg)
+
+
+def _climbed_to(pen: _Pen, feet: int) -> Vec:
+    """Where the climb reaches `feet` going on along the course; where the
+    pen is if it already has."""
+    remaining = pen.altitude_leg_nm(feet) - pen.along_nm
+    return offset(pen.at, pen.course, remaining) if remaining > 0 else pen.at
+
+
+def _airway_mea_end(pen: _Pen, leg: Radial | HeadingAndRadial, navaid: Vec) -> Vec:
+    """Where the climb reaches the MEA of the airway the radial runs along
+    from its navaid, which it must reach while the airway still runs along
+    the radial at that MEA."""
+    mea, stretch_end = _airway_along(pen.ctx, leg, navaid)
+    end = _climbed_to(pen, mea)
+    if along_across(sub(end, navaid), pen.course)[0] > distance(navaid, stretch_end):
+        raise Degenerate("airway MEA past its stretch", f"{mea} ft: {leg!r}")
+    return end
+
+
+def _airway_along(
+    ctx: _Context, leg: Radial | HeadingAndRadial, navaid: Vec
+) -> tuple[int, Vec]:
+    """The MEA of the airways that leave the leg's navaid along its radial
+    (those printed with it, if any), which they must agree on, and the
+    farthest any of them runs along the radial at that MEA."""
+    radial = _radial_true(ctx, leg)
+    airways = ctx.resolved.airways
+    stretches = [
+        stretch
+        for ident in leg.airways or airways
+        for run in airways[ident].runs
+        for points in [_run_xy(ctx, run)]
+        for i, point in enumerate(points)
+        if distance(point, navaid) <= AIRWAY_POINT_TOLERANCE_NM
+        for step in (-1, 1)
+        if (stretch := _stretch_along(run, points, i, step, radial))
+    ]
+    meas = {mea for mea, _ in stretches}
+    if len(meas) != 1 or None in meas:
+        raise Degenerate("airway MEA unknown", f"{sorted(map(str, meas))}: {leg!r}")
+    (mea,) = meas
+    return mea, max((end for _, end in stretches), key=lambda p: distance(navaid, p))
+
+
+def _stretch_along(
+    run, points: list[Vec], start: int, step: int, radial: float
+) -> tuple[int | None, Vec] | None:
+    """The MEA of the run's segment from point `start` on in the `step`
+    direction, and the last point the run reaches from there while each
+    segment keeps that MEA and lies along `radial`; ``None`` if the first
+    segment does not."""
+
+    def segment_mea(k: int) -> int | None:
+        return run[k].mea_ft if step > 0 else run[k - 1].mea_back_ft
+
+    def along(k: int) -> bool:
+        course = bearing(points[start], points[k])
+        return abs(wrap180(course - radial)) <= RADIAL_ALONG_AIRWAY_DEG
+
+    end = start
+    while (
+        0 <= end + step < len(points)
+        and along(end + step)
+        and segment_mea(end) == segment_mea(start)
+    ):
+        end += step
+    return None if end == start else (segment_mea(start), points[end])
 
 
 def _require_at(ctx: _Context, ident: str, end: Vec, leg) -> None:
@@ -1844,6 +1933,154 @@ def _radial_true(ctx: _Context, leg: Radial | HeadingAndRadial) -> float:
 
 def _tracking_course(leg: Radial | HeadingAndRadial, radial_course: float) -> float:
     return radial_course if leg.outbound else (radial_course + 180) % 360
+
+
+def _heading_to_airway(
+    pen: _Pen,
+    intercept: AirwayIntercept,
+    turn: list[Vec],
+    name: str,
+    heading_text: str | None,
+    side: int,
+) -> None:
+    """Fly the heading the turn rolled out on to where it first meets the
+    airway, labelled with the airway there; the text says nothing of which
+    way the airway is flown, so the route ends on it.
+
+    Refused where the turn itself reaches the airway, where the heading
+    runs within `MIN_INTERCEPT_DEG` of it, where no part of it lies within
+    `MAX_ALTITUDE_LEG_NM` ahead, or where airways printed as one ("V-23/T-261")
+    are met apart.
+    """
+    ctx = pen.ctx
+    turn_end = pen.at
+    path = [*turn, offset(turn_end, pen.course, MAX_ALTITUDE_LEG_NM)]
+    end, *others = (
+        _first_crossing(ctx, path, ident, intercept) for ident in intercept.airways
+    )
+    if any(distance(end, other) > ON_RADIAL_TOLERANCE_NM for other in others):
+        raise Degenerate("joint airways apart", repr(intercept))
+    _require_length(distance(turn_end, end), intercept)
+    pen.straight_to(end)
+    ctx.polyline(name, Style.ROUTE, [*turn, end])
+    _arrowhead(pen, name, Style.ROUTE, end, pen.course)
+    if heading_text is not None:
+        _offset_label(pen, heading_text, midpoint(turn_end, end), side)
+    _offset_label(pen, airway_label(intercept.airways), end, -side)
+
+
+def _first_crossing(
+    ctx: _Context, path: list[Vec], ident: str, intercept: AirwayIntercept
+) -> Vec:
+    """Where `path` first crosses the airway `ident`; only its last segment,
+    the heading flown, may cross it, at `MIN_INTERCEPT_DEG` or more."""
+    segments = _airway_segments(ctx, ident)
+    for index, (start, end) in enumerate(itertools.pairwise(path)):
+        crossings = [
+            (distance(start, point), point, bearing(a, b))
+            for a, b in segments
+            if (point := _segment_crossing(start, end, a, b)) is not None
+        ]
+        if not crossings:
+            continue
+        if index < len(path) - 2:
+            raise Degenerate("airway crossed in the turn", repr(intercept))
+        _, point, course = min(crossings)
+        _require_intercept_angle(bearing(start, end), course, intercept)
+        return point
+    raise Degenerate("airway not intercepted", repr(intercept))
+
+
+def _airway_segments(ctx: _Context, ident: str) -> list[tuple[Vec, Vec]]:
+    return [
+        (ctx.plane.to_xy(a.position), ctx.plane.to_xy(b.position))
+        for run in ctx.resolved.airways[ident].runs
+        for a, b in itertools.pairwise(run)
+    ]
+
+
+def _segment_crossing(p: Vec, q: Vec, a: Vec, b: Vec) -> Vec | None:
+    """Where segment `p`→`q` crosses segment `a`→`b`, or ``None``."""
+    pq, ab, pa = sub(q, p), sub(b, a), sub(a, p)
+    denominator = cross(pq, ab)
+    if not denominator:
+        return None
+    along_pq = cross(pa, ab) / denominator
+    along_ab = cross(pa, pq) / denominator
+    if not (0 <= along_pq <= 1 and 0 <= along_ab <= 1):
+        return None
+    return (p[0] + pq[0] * along_pq, p[1] + pq[1] * along_pq)
+
+
+def _airway_leg(pen: _Pen, leg: AirwayLeg) -> None:
+    """Fly the airway from the fix the route has reached, the way its
+    direction of flight names, through each of its points to the fix that
+    ends the leg: turning toward the first, then straight on. The airway
+    is labelled beside its first segment."""
+    ctx = pen.ctx
+    path, *others = (_airway_path(ctx, ident, pen.at, leg) for ident in leg.airways)
+    if any(other != path for other in others):
+        raise Degenerate("joint airways apart", repr(leg))
+    label = airway_label(leg.airways)
+    name = _leg_name(pen, None, f"{leg.bound.value} bound on {label}")
+    first = path[0]
+    turn = _turn_toward(pen, first, None, leg)
+    route = [*turn, *path]
+    for point in path:
+        pen.straight_to(point)
+    ctx.polyline(name, Style.ROUTE, route)
+    _arrowhead(pen, name, Style.ROUTE, pen.at, pen.course)
+    _offset_label(pen, label, midpoint(turn[-1], first), 0)
+
+
+def _airway_path(ctx: _Context, ident: str, start: Vec, leg: AirwayLeg) -> list[Vec]:
+    """The airway's points after `start`, a point of it, up to the fix that
+    ends the leg, along the one way from `start` whose first segment lies
+    within `AIRWAY_BOUND_TOLERANCE_DEG` of the direction of flight."""
+    ways = [
+        points[index + 1 :]
+        for run in ctx.resolved.airways[ident].runs
+        for points in (_run_xy(ctx, run), _run_xy(ctx, run)[::-1])
+        for index, point in enumerate(points[:-1])
+        if distance(point, start) <= AIRWAY_POINT_TOLERANCE_NM
+        and _bound_along(ctx, leg.bound, bearing(point, points[index + 1]))
+    ]
+    if len(ways) != 1:
+        raise Degenerate("airway direction of flight", f"{len(ways)} ways: {leg!r}")
+    (way,) = ways
+    end = ctx.xy(leg.until.target.ident)
+    reached = next(
+        (
+            i
+            for i, point in enumerate(way)
+            if distance(point, end) <= AIRWAY_POINT_TOLERANCE_NM
+        ),
+        None,
+    )
+    if reached is None:
+        raise Degenerate("fix not on the airway", repr(leg))
+    return way[: reached + 1]
+
+
+def _run_xy(ctx: _Context, run) -> list[Vec]:
+    return [ctx.plane.to_xy(fix.position) for fix in run]
+
+
+def _bound_along(ctx: _Context, bound: Compass8, course_true: float) -> bool:
+    """Whether flying `course_true` goes `bound`, read as a magnetic
+    direction at the airport."""
+    course = course_true - ctx.resolved.airport_variation_east
+    return abs(wrap180(COMPASS_BEARINGS[bound] - course)) <= AIRWAY_BOUND_TOLERANCE_DEG
+
+
+def _airway_alternatives(pen: _Pen, leg: AirwayAlternatives) -> None:
+    """Each airway leg from where the route has reached, ending in its own
+    arrowhead; the route ends with them."""
+    for alternative in leg.legs:
+        branch = dataclasses.replace(pen)
+        _airway_leg(branch, alternative)
+        _end_routes([branch])
+    pen.last_arrow = None
 
 
 def _proceed_on_course(pen: _Pen, leg: ProceedOnCourse) -> None:
@@ -1906,14 +2143,21 @@ def _cross_at(pen: _Pen, leg: CrossAt) -> None:
     the fix ends."""
     ctx = pen.ctx
     fix = ctx.xy(leg.fix.ident)
-    along, across = along_across(sub(fix, pen.at), pen.course)
-    if abs(along) > ARRIVAL_TOLERANCE_NM or abs(across) > ON_RADIAL_TOLERANCE_NM:
+    if not _reached(pen, fix):
         raise Degenerate("crossing off the route", repr(leg))
     _offset_label(pen, format_altitude(leg.altitude, ctx.params.label_style), fix, 0)
 
 
+def _reached(pen: _Pen, fix: Vec) -> bool:
+    """Whether the route has reached `fix`: it ends at it, or abeam it
+    within `ON_RADIAL_TOLERANCE_NM`, where a radial flown to the fix ends."""
+    along, across = along_across(sub(fix, pen.at), pen.course)
+    return abs(along) <= ARRIVAL_TOLERANCE_NM and abs(across) <= ON_RADIAL_TOLERANCE_NM
+
+
 def _climb_in_hold(pen: _Pen, leg: ClimbInHold) -> None:
-    """Proceed direct to the fix if not already there, then draw the racetrack.
+    """Proceed direct to the fix if not already there (`_reached`), or join
+    it from abeam, then draw the racetrack.
 
     A fix behind the aircraft would need a turn the procedure does not
     describe, so it is degenerate.
@@ -1922,7 +2166,9 @@ def _climb_in_hold(pen: _Pen, leg: ClimbInHold) -> None:
     ident = leg.fix.ident
     spec = _hold_spec(ctx, leg)
     fix = ctx.xy(ident)
-    if distance(pen.at, fix) > ARRIVAL_TOLERANCE_NM:
+    if _reached(pen, fix):
+        _join_from_abeam(pen, fix, ident)
+    else:
         _require_ahead(pen, fix, leg)
         _direct(pen, Direct(leg.fix), None)
     inbound = magnetic_to_true(spec.inbound_course, ctx.declination(ident))
@@ -1938,6 +2184,16 @@ def _climb_in_hold(pen: _Pen, leg: ClimbInHold) -> None:
     pen.at, pen.course = fix, inbound
     if isinstance(leg.until, Altitude):
         pen.base_alt_ft, pen.along_nm = leg.until.feet, 0.0
+
+
+def _join_from_abeam(pen: _Pen, fix: Vec, ident: str) -> None:
+    """Move the pen onto a fix it has reached (`_reached`), drawing a
+    straight line from where a radial flown to the fix ends abeam of it."""
+    if distance(pen.at, fix) > ARRIVAL_TOLERANCE_NM:
+        pen.ctx.polyline(
+            _leg_name(pen, None, f"to {ident}"), Style.ROUTE, [pen.at, fix]
+        )
+    pen.at = fix
 
 
 def _require_ahead(pen: _Pen, fix: Vec, leg: ClimbInHold) -> None:

@@ -16,23 +16,40 @@ from pygeomag import GeoMag, calculate_decimal_year
 
 from . import nasr
 from .findings import Kind
-from .geo import LatLon, destination, distance_nm, initial_bearing
+from .geo import (
+    LatLon,
+    destination,
+    distance_nm,
+    initial_bearing,
+    magnetic_to_true,
+)
 from .minimums import ClimbGradient
 from .procedure import (
+    AirwayMea,
     ClimbInHold,
     Compass8,
     FixRef,
+    HeadingAndRadial,
     HoldSpec,
     NavaidRef,
     NavaidType,
     Procedure,
+    Radial,
     Turn,
 )
-from .resolved import ResolvedPoint, ResolvedProcedure, RunwayStart
+from .resolved import (
+    RADIAL_ALONG_AIRWAY_DEG,
+    AirwayFix,
+    ResolvedAirway,
+    ResolvedPoint,
+    ResolvedProcedure,
+    RunwayStart,
+)
 
 _MAX_RANGE_NM = 150.0
 _TEST_FACILITY_TYPE = "VOT"
 _FEET_PER_NM = 6076.11549
+_SAME_POINT_NM = 0.1
 
 # The signals each charted or NASR navaid type broadcasts.
 _SIGNALS: dict[str, frozenset[str]] = {
@@ -66,11 +83,19 @@ def resolve(
     """Bind every runway, navaid, fix, and hold `procedure` refers to.
 
     Raises `ResolveError` when a runway end lacks a position, a navaid or fix
-    cannot be found (or found more than once) within 150 NM of `airport`, or
-    a holding pattern is missing from NASR or contradicts the procedure text.
+    cannot be found (or found more than once) within 150 NM of `airport`, a
+    holding pattern is missing from NASR or contradicts the procedure text,
+    an airway is not published near `airport` (or is twice), a radial
+    printed as an airway's does not run along it, or no airway runs along a
+    radial flown to its MEA.
     """
     nodes = list(_walk(procedure))
     airport_variation = _airport_variation(airport)
+    points = _resolve_points(nodes, airport, data, airport_variation)
+    airways = _resolve_airways(nodes, airport, data) | _airways_flown_to_mea(
+        nodes, airport, data, points
+    )
+    _require_radials_along_airways(nodes, points, airways)
     return ResolvedProcedure(
         procedure=procedure,
         airport_lid=airport.lid,
@@ -82,8 +107,9 @@ def resolve(
             rwy: _resolve_runway(airport, rwy, min_climb)
             for rwy in _runway_ids(procedure)
         },
-        points=_resolve_points(nodes, airport, data, airport_variation),
+        points=points,
         published_holds=_resolve_holds(nodes, data),
+        airways=airways,
     )
 
 
@@ -410,3 +436,167 @@ def _hold_spec(hold: nasr.Hold) -> HoldSpec:
             f'hold at "{hold.fix_ident}": {error}',
         ) from error
     return HoldSpec(direction, turn, hold.inbound_course)
+
+
+# --- Airways -----------------------------------------------------------
+
+
+def _resolve_airways(
+    nodes: list, airport: nasr.Airport, data: nasr.NasrData
+) -> dict[str, ResolvedAirway]:
+    """Every airway the procedure names, as published near `airport`."""
+    idents = {ident for node in nodes for ident in getattr(node, "airways", ())}
+    return {ident: _resolve_airway(ident, airport, data) for ident in sorted(idents)}
+
+
+def _resolve_airway(
+    ident: str, airport: nasr.Airport, data: nasr.NasrData
+) -> ResolvedAirway:
+    """The single airway named `ident` with a point within range of `airport`.
+
+    Raises `ResolveError` when NASR cannot place a point of it within range,
+    since the airway's course there is then unknown.
+    """
+    matches = [
+        airway
+        for airway in data.airways.get(ident, ())
+        if any(_within_range(airport, point) for point in airway.points)
+    ]
+    airway = _pick_one(matches, ident, "airway not found", "airway ambiguous")
+    if any(point.position is None for point in _near_points(airway, airport)):
+        raise ResolveError(
+            Kind.UNRESOLVED_REF,
+            "airway point not found",
+            f'"{ident}" has a point NASR does not place within range',
+        )
+    return ResolvedAirway(ident, _runs(airway))
+
+
+def _within_range(airport: nasr.Airport, point: nasr.AirwayPoint) -> bool:
+    return (
+        point.position is not None
+        and distance_nm(airport.position, point.position) <= _MAX_RANGE_NM
+    )
+
+
+def _near_points(airway: nasr.Airway, airport: nasr.Airport) -> list[nasr.AirwayPoint]:
+    """The airway's points within range of `airport`, and the unplaced points
+    next to them along it."""
+    points = airway.points
+    near = {i for i, point in enumerate(points) if _within_range(airport, point)}
+    beside = {j for i in near for j in (i - 1, i + 1) if 0 <= j < len(points)}
+    return [points[i] for i in sorted(near | beside)]
+
+
+def _runs(airway: nasr.Airway) -> tuple[tuple[AirwayFix, ...], ...]:
+    """The airway split at every gap and every point NASR cannot place."""
+    runs: list[list[AirwayFix]] = [[]]
+    for point in airway.points:
+        if point.position is None:
+            runs.append([])
+            continue
+        runs[-1].append(
+            AirwayFix(point.ident, point.position, point.mea_ft, point.mea_back_ft)
+        )
+        if point.gap:
+            runs.append([])
+    return tuple(tuple(run) for run in runs if len(run) > 1)
+
+
+def _require_radials_along_airways(
+    nodes: list, points: dict[str, ResolvedPoint], airways: dict[str, ResolvedAirway]
+) -> None:
+    """Refuse a radial printed as an airway's ("PXR R-260 (V16)") unless the
+    airway leaves the navaid along it."""
+    for node in nodes:
+        if not isinstance(node, Radial | HeadingAndRadial):
+            continue
+        navaid = points[node.navaid.ident]
+        radial_true = magnetic_to_true(node.radial, navaid.declination_east)
+        for ident in node.airways:
+            if not _leaves_along(airways[ident], navaid, radial_true):
+                raise ResolveError(
+                    Kind.AMBIGUOUS_REF,
+                    "radial off its airway",
+                    f"{node.navaid.ident} R-{node.radial:03d} is not {ident}",
+                )
+
+
+def _airways_flown_to_mea(
+    nodes: list,
+    airport: nasr.Airport,
+    data: nasr.NasrData,
+    points: dict[str, ResolvedPoint],
+) -> dict[str, ResolvedAirway]:
+    """The airways along each radial flown "to airway MEA", which give it
+    that MEA."""
+    airways = {}
+    for node in nodes:
+        if not (
+            isinstance(node, Radial | HeadingAndRadial)
+            and isinstance(node.until, AirwayMea)
+        ):
+            continue
+        along = _airways_along(node, airport, data, points[node.navaid.ident])
+        if not along:
+            raise ResolveError(
+                Kind.UNRESOLVED_REF,
+                "no airway along the radial",
+                f"{node.navaid.ident} R-{node.radial:03d}",
+            )
+        airways |= {airway.ident: airway for airway in along}
+    return airways
+
+
+def _airways_along(
+    leg: Radial | HeadingAndRadial,
+    airport: nasr.Airport,
+    data: nasr.NasrData,
+    navaid: ResolvedPoint,
+) -> list[ResolvedAirway]:
+    """The airways that leave `navaid` along the leg's radial, as published
+    near `airport`."""
+    radial_true = magnetic_to_true(leg.radial, navaid.declination_east)
+    along = sorted(
+        ident
+        for ident, published in data.airways.items()
+        if any(
+            _leaves_along(ResolvedAirway(ident, _runs(airway)), navaid, radial_true)
+            for airway in published
+        )
+    )
+    return [_resolve_airway(ident, airport, data) for ident in along]
+
+
+def _is_navaid(point: nasr.AirwayPoint | AirwayFix, navaid: ResolvedPoint) -> bool:
+    return (
+        point.ident == navaid.ident
+        and point.position is not None
+        and distance_nm(point.position, navaid.position) <= _SAME_POINT_NM
+    )
+
+
+def _leaves_along(
+    airway: ResolvedAirway, navaid: ResolvedPoint, bearing_true: float
+) -> bool:
+    """Whether `airway` leaves `navaid` along `bearing_true`."""
+    return any(
+        abs((bearing_true - other + 180) % 360 - 180) <= RADIAL_ALONG_AIRWAY_DEG
+        for other in _bearings_from(airway, navaid)
+    )
+
+
+def _bearings_from(airway: ResolvedAirway, navaid: ResolvedPoint) -> list[float]:
+    """The true bearings along which `airway` leaves `navaid`, one each way
+    wherever the navaid is a point of it."""
+    bearings = []
+    for run in airway.runs:
+        for i, fix in enumerate(run):
+            if not _is_navaid(fix, navaid):
+                continue
+            bearings += [
+                initial_bearing(navaid.position, run[j].position)
+                for j in (i - 1, i + 1)
+                if 0 <= j < len(run)
+            ]
+    return bearings

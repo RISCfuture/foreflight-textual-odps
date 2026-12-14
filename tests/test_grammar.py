@@ -14,6 +14,10 @@ from odp_kml.grammar import (
     parse_vcoa,
 )
 from odp_kml.procedure import (
+    AirwayAlternatives,
+    AirwayIntercept,
+    AirwayLeg,
+    AirwayMea,
     Altitude,
     AltitudeKind,
     AtFix,
@@ -558,6 +562,121 @@ def test_parses_fixture_procedures(name):
             None,
             id="turn alternatives",
         ),
+        pytest.param(
+            "Rwy 26, climb direct VNY VOR/DME, then westbound on V326 to GINNA or "
+            "eastbound on V186 to DARTS.",
+            [
+                RunwayGroup(
+                    ("26",),
+                    (
+                        Direct(NavaidRef("VNY", NavaidType.VOR_DME)),
+                        AirwayAlternatives(
+                            (
+                                AirwayLeg(
+                                    ("V326",), Compass8.W, AtFix(FixRef("GINNA"))
+                                ),
+                                AirwayLeg(
+                                    ("V186",), Compass8.E, AtFix(FixRef("DARTS"))
+                                ),
+                            )
+                        ),
+                    ),
+                )
+            ],
+            None,
+            id="airway alternatives",
+        ),
+        pytest.param(
+            "Rwys 31L/R, climbing left turn heading 230° to intercept V-23/T-261.",
+            [
+                RunwayGroup(
+                    ("31L", "31R"),
+                    (
+                        ClimbingTurn(
+                            Turn.LEFT,
+                            ClimbHeading(230, AirwayIntercept(("V23", "T261"))),
+                        ),
+                    ),
+                )
+            ],
+            None,
+            id="heading to intercept joint airways",
+        ),
+        pytest.param(
+            "Rwy 8, climb heading 080° to 3000 then climb on PXR VORTAC R-260 (V16) "
+            "to PXR VORTAC.",
+            [
+                RunwayGroup(
+                    ("8",),
+                    (
+                        ClimbHeading(80, to(3000)),
+                        Radial(
+                            NavaidRef("PXR", NavaidType.VORTAC),
+                            260,
+                            outbound=False,
+                            until=AtFix(NavaidRef("PXR", NavaidType.VORTAC)),
+                            airways=("V16",),
+                        ),
+                    ),
+                )
+            ],
+            None,
+            id="radial printed with its airway",
+        ),
+        pytest.param(
+            "Rwy 2, climbing right turn heading 090° and CIM VORTAC R-040 northeast "
+            "bound to airway MEA, then on course to assigned altitude.",
+            [
+                RunwayGroup(
+                    ("2",),
+                    (
+                        ClimbingTurn(
+                            Turn.RIGHT,
+                            HeadingAndRadial(
+                                90,
+                                NavaidRef("CIM", NavaidType.VORTAC),
+                                40,
+                                outbound=True,
+                                until=AirwayMea(),
+                            ),
+                        ),
+                        ProceedOnCourse(),
+                    ),
+                )
+            ],
+            None,
+            id="radial to its airway's MEA",
+        ),
+        pytest.param(
+            "Rwy 35, climbing left turn on heading 165° and IDA VOR/DME R-015 to "
+            "RIGBY INT to MEA for route of flight before proceeding on course.",
+            [
+                RunwayGroup(
+                    ("35",),
+                    (
+                        ClimbingTurn(
+                            Turn.LEFT,
+                            HeadingAndRadial(
+                                165,
+                                NavaidRef("IDA", NavaidType.VOR_DME),
+                                15,
+                                outbound=None,
+                                until=AtFix(FixRef("RIGBY")),
+                            ),
+                        ),
+                        CrossAt(
+                            FixRef("RIGBY"),
+                            EnrouteAltitude(
+                                ("MEA",), AltitudeKind.TO, "to MEA for route of flight"
+                            ),
+                        ),
+                        ProceedOnCourse(),
+                    ),
+                )
+            ],
+            None,
+            id="fix reached at an en-route minimum",
+        ),
     ],
 )
 def test_parses_leg_shapes(text, groups, shared_tail):
@@ -570,7 +689,6 @@ def test_parses_leg_shapes(text, groups, shared_tail):
 @pytest.mark.parametrize(
     ("text", "signature"),
     [
-        (fixture_text("bur"), 'unsupported routing "then westbound on"'),
         (
             "Rwy 8, climb heading 120° to 3000 to IPL VORTAC.",
             'unsupported "to <alt> to <fix>" double terminator',

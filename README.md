@@ -74,6 +74,19 @@ with certainty:
   direction ("climb heading 167° to 2700 before turning right. Climb
   heading 167° to 3400 before turning left."), each drawn to its own stub.
 - Climb-in-hold racetracks.
+- Airways, from NASR's airway points and MEAs. A heading flown "to
+  intercept V-23" ends where it first crosses the airway, labelled with
+  it (`V23/T261` for airways printed as one, which must cross within
+  0.5 NM of each other). Routes along airways ("westbound on V326 to
+  GINNA or eastbound on V186 to DARTS") follow the airway's points to
+  their fix, each ending the route in its own arrowhead. A radial flown
+  "to airway MEA" climbs to the MEA NASR publishes for the airways
+  leaving the navaid along it; it is not drawn unless they agree on it
+  and the climb reaches it while an airway still runs along the radial
+  at that MEA. A radial printed with its airway ("PXR R-260 (V16)") is
+  drawn only when the airway runs along it, and a fix crossed at an
+  en-route minimum ("to RIGBY INT to MEA for route of flight") is
+  labelled with it.
 - Heading ranges ("climb on a heading between 350° CW to 162° from DER")
   as a fan from the turn-start point, beside the route flown on "all
   other courses": the route splits there into a line along each limiting
@@ -156,12 +169,13 @@ with certainty:
 **Not drawn:** takeoff minimums (ceiling/visibility and climb gradient
 tables), obstacle notes, diverse vector areas (DVAs), procedures that
 reference a graphic ODP instead of text ("use LUNDI DEPARTURE"), and
-airway routing after the ODP ends. A runway that flies a graphic ODP is
-drawn from none of its text; an airport whose every runway does is left
-out of the coverage percentage and counted on its own in the report,
-since ForeFlight charts graphic ODPs itself. Text that gives no runway a
-route ("Diverse departure authorized all runways.", "Rwys 8, 26,
-NA-Environmental.", "Diverse departure NA. Use published departure
+routes for aircraft bound for a named airway ("aircraft departing on
+V-123", "for V-xx westbound departures"). A runway that flies a graphic
+ODP is drawn from none of its text; an airport whose every runway does
+is left out of the coverage percentage and counted on its own in the
+report, since ForeFlight charts graphic ODPs itself. Text that gives no
+runway a route ("Diverse departure authorized all runways.", "Rwys 8,
+26, NA-Environmental.", "Diverse departure NA. Use published departure
 procedures for obstacle avoidance.", or only takeoff minimums: "Rwy 14,
 std with a min. climb gradient of 280 ft/NM to 3800.") has nothing to
 draw either: the airport is left out of the coverage percentage, counted
@@ -232,13 +246,16 @@ used whenever the text does not otherwise constrain the geometry:
 | Printed heading already on its radial | Joined when a runway's route has rolled out within half-scale of the radial on a heading within 15° of it, else within 0.5 NM and 3° of it |
 | Radial sense not printed, flown to an altitude | Within 60° of the printed heading, else of a runway route's course, or 60°–120° into its stated turn (all routes into a shared tail agreeing) |
 | Course printed as a compass direction ("before proceeding northbound") | The direction's true bearing, turned onto the shorter way unless the side is printed; no stub for two directions ("west or northwest") |
+| Fix where a radial leg ends | Reached within 0.5 NM abeam of it, the half-scale deflection; a hold or sector branch there sets out from the fix itself, joined to it by a line from where the radial ends |
+| Airway direction of flight ("westbound on V326") | The one way along the airway from the fix whose first segment lies within 67.5° of the direction, read as magnetic at the airport |
+| Heading to intercept an airway | Its first crossing of the airway within 30 NM after the turn, at 15° or more |
+| Radial along an airway | Within 2° of the airway's course from the navaid |
 | Hold leg length | 1 minute (1.5 minutes above 14,000 ft; 1 minute to an unstated MEA, MCA or MOCA) |
 | VCOA circle | 2 NM schematic radius |
 | Heading-range wedge | 1 NM schematic radius from the turn start, or 0.3 NM beyond where the widest turn onto a limiting heading ends |
 | Wedge edges | Turn off the arriving course at the standard turn radius, like every other turn: the published way, else the way that passes only through headings inside the range where just one does, else the shorter |
 | Shared heading-range wedge | Turn starts within 1.5 NM of each other |
 | Sector-branch wedge | 1 NM schematic radius from the fix, its edges straight out from it |
-| Sector branch at a fix reached abeam | Within 0.5 NM, where a radial flown to the fix ends: both branches set out from the fix itself |
 | Wedge label clearance | Labels sized for about 20 NM across an iPad screen |
 | Runway-group shades | Same perceived lightness as the airport's color; hue within 15° of it and at most a third of the way to a comparably vivid palette color; chroma down to 60% from four groups on |
 | Magnetic headings | Airport's variation of record (WMM if unpublished) |
@@ -250,8 +267,8 @@ used whenever the text does not otherwise constrain the geometry:
   ([aeronav.faa.gov/d-tpp](https://aeronav.faa.gov/d-tpp/)) for the
   procedure text.
 - FAA NASR 28-day subscription CSV — APT (airports), NAV (navaids), FIX
-  (fixes), and HPF (holding patterns) — for identifiers, positions, and
-  magnetic variation.
+  (fixes), HPF (holding patterns), and AWY (airways) — for identifiers,
+  positions, magnetic variation, and airway MEAs.
 - FAA Orders 8260.3G (TERPS) and 8260.46K, and Instrument Flight
   Procedures Information Bulletin (IFP IB / IAC) 7, for the construction
   rules a textual ODP follows. The intercept-angle rule quoted under

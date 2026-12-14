@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from .procedure import (
+    AirwayIntercept,
     Altitude,
     AltitudeKind,
     ClimbHeading,
@@ -309,11 +310,18 @@ def turn_phrase(direction: Turn | None) -> str:
 
 
 def heading_phrase(leg: ClimbHeading) -> str:
-    """e.g. ``heading 077 to 7000``."""
+    """e.g. ``heading 077 to 7000``, ``heading 230 to intercept V23/T261``."""
     phrase = f"heading {leg.heading:03d}"
     if isinstance(leg.until, Altitude):
         phrase += f" to {leg.until.feet}"
+    if isinstance(leg.until, AirwayIntercept):
+        phrase += f" to intercept {airway_label(leg.until.airways)}"
     return phrase
+
+
+def airway_label(airways: tuple[str, ...]) -> str:
+    """``V23/T261`` for airways sharing one course."""
+    return "/".join(airways)
 
 
 def radial_phrase(leg: Radial | HeadingAndRadial) -> str:

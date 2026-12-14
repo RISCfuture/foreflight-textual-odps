@@ -1,4 +1,5 @@
-"""NASR CSV loaders: airports, runways, navaids, fixes, and holding patterns.
+"""NASR CSV loaders: airports, runways, navaids, fixes, holding patterns, and
+airways.
 
 A later stage resolves parsed procedure text ("direct TONOPAH (TPH)
 VORTAC", "Rwy 15") against the records loaded here, so every blank NASR
@@ -113,34 +114,72 @@ class Hold:
 
 
 @dataclasses.dataclass(frozen=True)
+class AirwayPoint:
+    """One point of an airway and the segment from it to the next point.
+
+    `position` is ``None`` when no single NASR navaid or fix of the point's
+    identifier, kind and state places it. `mea_ft` is the minimum en-route
+    altitude flying on to the next point, `mea_back_ft` flying from the next
+    point back to this one; `gap` marks no airway between the two. The last
+    point has no segment: no MEAs, and `gap` set.
+    """
+
+    ident: str
+    position: LatLon | None
+    mea_ft: int | None
+    mea_back_ft: int | None
+    gap: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class Airway:
+    """An airway's points in published order, e.g. V23 in the contiguous US
+    (`location` ``C``), Alaska (``A``) or Hawaii (``H``)."""
+
+    id: str
+    location: str
+    points: tuple[AirwayPoint, ...]
+
+
+@dataclasses.dataclass(frozen=True)
 class NasrData:
     airports: dict[str, Airport]
     navaids: dict[str, tuple[Navaid, ...]]
     fixes: dict[str, tuple[Fix, ...]]
     holds: dict[str, tuple[Hold, ...]]
+    airways: dict[str, tuple[Airway, ...]] = dataclasses.field(default_factory=dict)
+
+
+GROUPS = ("APT", "NAV", "FIX", "HPF", "AWY")
 
 
 def group_url(cycle: Cycle, group: str) -> str:
-    """The FAA NASR subject zip URL for ``group`` (APT/NAV/FIX/HPF) in ``cycle``."""
+    """The FAA NASR subject zip URL for ``group`` (one of `GROUPS`) in ``cycle``."""
     return NASR_ZIP_URL.format(tag=cycle.nasr_tag, group=group)
 
 
 def fetch(cycle: Cycle, cache_dir: Path) -> NasrData:
-    """Download the four NASR subject zips for ``cycle`` and load them."""
-    zips = {
-        group: download(group_url(cycle, group), cache_dir)
-        for group in ("APT", "NAV", "FIX", "HPF")
-    }
-    return load(zips["APT"], zips["NAV"], zips["FIX"], zips["HPF"])
+    """Download the NASR subject zips for ``cycle`` and load them."""
+    zips = {group: download(group_url(cycle, group), cache_dir) for group in GROUPS}
+    return load(zips["APT"], zips["NAV"], zips["FIX"], zips["HPF"], zips["AWY"])
 
 
-def load(apt_zip: Path, nav_zip: Path, fix_zip: Path, hpf_zip: Path) -> NasrData:
-    """Parse the four NASR subject zips into a NasrData snapshot."""
+def load(
+    apt_zip: Path,
+    nav_zip: Path,
+    fix_zip: Path,
+    hpf_zip: Path,
+    awy_zip: Path,
+) -> NasrData:
+    """Parse the NASR subject zips into a NasrData snapshot."""
+    nav_rows = _read_csv(nav_zip, "NAV_BASE.csv")
+    fixes = _load_fixes(fix_zip)
     return NasrData(
         airports=_load_airports(apt_zip),
-        navaids=_load_navaids(nav_zip),
-        fixes=_load_fixes(fix_zip),
+        navaids=_load_navaids(nav_rows),
+        fixes=fixes,
         holds=_load_holds(hpf_zip),
+        airways=_load_airways(awy_zip, nav_rows, fixes),
     )
 
 
@@ -300,9 +339,9 @@ def _load_runway_end(row: dict[str, str]) -> RunwayEnd:
 # --- Navaids, fixes, and holds ----------------------------------------------
 
 
-def _load_navaids(nav_zip: Path) -> dict[str, tuple[Navaid, ...]]:
+def _load_navaids(nav_rows: list[dict[str, str]]) -> dict[str, tuple[Navaid, ...]]:
     navaids: dict[str, list[Navaid]] = {}
-    for row in _read_csv(nav_zip, "NAV_BASE.csv"):
+    for row in nav_rows:
         navaid = Navaid(
             ident=row["NAV_ID"],
             type=row["NAV_TYPE"],
@@ -366,3 +405,92 @@ def _load_hold(row: dict[str, str]) -> tuple[Hold, str] | None:
         direction=row["HOLD_DIRECTION"].strip() or None,
     )
     return hold, key
+
+
+# --- Airways -----------------------------------------------------------------
+
+_FIX_POINT_TYPES = frozenset({"RP", "WP", "CN"})
+_BOUND = re.compile(r"(N|NE|E|SE|S|SW|W|NW) BND")
+_COMPASS_POINTS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+
+
+def _load_airways(
+    awy_zip: Path, nav_rows: list[dict[str, str]], fixes: dict[str, tuple[Fix, ...]]
+) -> dict[str, tuple[Airway, ...]]:
+    """Every airway in AWY_SEG_ALT.csv, keyed by its designator ("V23"), one
+    `Airway` for each location it is published in."""
+    places = _AirwayPlaces(nav_rows, fixes)
+    segments = _group_by_ids(
+        _read_csv(awy_zip, "AWY_SEG_ALT.csv"), ("AWY_ID", "AWY_LOCATION")
+    )
+    airways: dict[str, list[Airway]] = {}
+    for (ident, location), rows in segments.items():
+        ordered = sorted(rows, key=lambda row: int(row["POINT_SEQ"]))
+        points = tuple(_airway_point(row, places) for row in ordered)
+        airways.setdefault(ident, []).append(Airway(ident, location, points))
+    return {ident: tuple(group) for ident, group in airways.items()}
+
+
+class _AirwayPlaces:
+    """Positions of airway points: the one navaid of the point's identifier,
+    type and state, or the one fix of its identifier and state."""
+
+    def __init__(
+        self, nav_rows: list[dict[str, str]], fixes: dict[str, tuple[Fix, ...]]
+    ) -> None:
+        self._navaids: dict[tuple[str, str, str], list[LatLon]] = {}
+        for row in nav_rows:
+            key = (row["NAV_ID"], row["NAV_TYPE"], row["STATE_CODE"])
+            position = LatLon(float(row["LAT_DECIMAL"]), float(row["LONG_DECIMAL"]))
+            self._navaids.setdefault(key, []).append(position)
+        self._fixes = fixes
+
+    def position(self, ident: str, kind: str, state: str) -> LatLon | None:
+        if kind in _FIX_POINT_TYPES:
+            matches = [
+                fix.position for fix in self._fixes.get(ident, ()) if fix.state == state
+            ]
+        else:
+            matches = self._navaids.get((ident, kind, state), [])
+        return matches[0] if len(matches) == 1 else None
+
+
+def _airway_point(row: dict[str, str], places: _AirwayPlaces) -> AirwayPoint:
+    ident = row["FROM_POINT"].strip()
+    position = places.position(ident, row["FROM_PT_TYPE"].strip(), row["STATE_CODE"])
+    last = not row["TO_POINT"].strip()
+    gap = last or row["AWY_SEG_GAP_FLAG"] == "Y"
+    mea_ft, mea_back_ft = (None, None) if gap else _segment_meas(row)
+    return AirwayPoint(ident, position, mea_ft, mea_back_ft, gap)
+
+
+def _segment_meas(row: dict[str, str]) -> tuple[int | None, int | None]:
+    """The segment's MEA flying on to the next point and flying back.
+
+    An MEA printed with no direction holds both ways; one printed for a
+    direction of flight ("NW BND") holds the way along the segment's course
+    within 90° of that direction. A direction square to the course, or
+    unreadable, gives neither way an MEA.
+    """
+    mea = parse_optional_int(row["MIN_ENROUTE_ALT"])
+    bound = row["MIN_ENROUTE_ALT_DIR"].strip()
+    if not bound:
+        return mea, mea
+    opposite = parse_optional_int(row["MIN_ENROUTE_ALT_OPPOSITE"])
+    course = parse_optional_float(row["MAG_COURSE"])
+    ahead = _bound_ahead(bound, course)
+    if ahead is None:
+        return None, None
+    return (mea, opposite) if ahead else (opposite, mea)
+
+
+def _bound_ahead(bound: str, course: float | None) -> bool | None:
+    """Whether a direction of flight ("NW BND") lies along `course` rather
+    than against it, or ``None`` when it lies square to it or is unreadable."""
+    match = _BOUND.fullmatch(bound)
+    if match is None or course is None:
+        return None
+    off = abs((_COMPASS_POINTS.index(match[1]) * 45 - course + 180) % 360 - 180)
+    if off == 90:
+        return None
+    return off < 90

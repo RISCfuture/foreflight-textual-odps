@@ -12,6 +12,9 @@ from .geo import LatLon
 from .minimums import ClimbGradient
 from .procedure import HoldSpec, Procedure
 
+RADIAL_ALONG_AIRWAY_DEG = 2.0
+"""How near an airway's course from a navaid a radial of it runs along it."""
+
 
 @dataclasses.dataclass(frozen=True)
 class RunwayStart:
@@ -34,6 +37,27 @@ class ResolvedPoint:
 
 
 @dataclasses.dataclass(frozen=True)
+class AirwayFix:
+    """A point of an airway, with the MEAs of the segment on to the next
+    point of its run (`mea_ft`) and back from it (`mea_back_ft`)."""
+
+    ident: str
+    position: LatLon
+    mea_ft: int | None
+    mea_back_ft: int | None
+
+
+@dataclasses.dataclass(frozen=True)
+class ResolvedAirway:
+    """An airway near the airport, as the runs of points it is flown along
+    unbroken: it breaks wherever NASR publishes a gap in it or cannot place
+    one of its points."""
+
+    ident: str
+    runs: tuple[tuple[AirwayFix, ...], ...]
+
+
+@dataclasses.dataclass(frozen=True)
 class ResolvedProcedure:
     procedure: Procedure
     airport_lid: str
@@ -44,3 +68,4 @@ class ResolvedProcedure:
     runways: dict[str, RunwayStart]
     points: dict[str, ResolvedPoint]
     published_holds: dict[str, HoldSpec]
+    airways: dict[str, ResolvedAirway] = dataclasses.field(default_factory=dict)

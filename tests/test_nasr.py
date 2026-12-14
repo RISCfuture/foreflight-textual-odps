@@ -1,4 +1,5 @@
-"""NASR CSV loaders: airports, runways, navaids, fixes, and holding patterns."""
+"""NASR CSV loaders: airports, runways, navaids, fixes, holding patterns, and
+airways."""
 
 import datetime as dt
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 
 from odp_kml.cycle import Cycle
 from odp_kml.nasr import (
+    GROUPS,
     _load_hold,
     canonical_runway_id,
     fetch,
@@ -24,12 +26,7 @@ CYCLE = Cycle.containing(dt.date(2026, 9, 3))
 
 @pytest.fixture(scope="module")
 def nasr_data():
-    return load(
-        FIXTURES / "APT_CSV.zip",
-        FIXTURES / "NAV_CSV.zip",
-        FIXTURES / "FIX_CSV.zip",
-        FIXTURES / "HPF_CSV.zip",
-    )
+    return load(*(FIXTURES / f"{group}_CSV.zip" for group in GROUPS))
 
 
 class TestGroupUrl:
@@ -193,6 +190,24 @@ class TestHolds:
         assert _load_hold(row) is None
 
 
+class TestAirways:
+    @pytest.mark.parametrize(
+        ("point", "mea_ft", "mea_back_ft"),
+        [("BALBO", 3000, 4000), ("CURTI", 4000, 6000)],
+        ids=["bound ahead", "bound back"],
+    )
+    def test_direction_tagged_mea_is_flown_the_way_it_is_bound(
+        self, nasr_data, point, mea_ft, mea_back_ft
+    ):
+        (v23,) = nasr_data.airways["V23"]
+        fix = next(p for p in v23.points if p.ident == point)
+        assert (fix.mea_ft, fix.mea_back_ft) == (mea_ft, mea_back_ft)
+
+    def test_last_point_ends_the_airway(self, nasr_data):
+        (v326,) = nasr_data.airways["V326"]
+        assert [p.gap for p in v326.points] == [False, False, False, False, True]
+
+
 class TestFetch:
     def test_fetch_downloads_each_group_and_loads_them(self, monkeypatch, tmp_path):
         requested = []
@@ -205,7 +220,5 @@ class TestFetch:
         monkeypatch.setattr("odp_kml.nasr.download", fake_download)
         data = fetch(CYCLE, tmp_path)
 
-        assert set(requested) == {
-            group_url(CYCLE, group) for group in ("APT", "NAV", "FIX", "HPF")
-        }
+        assert set(requested) == {group_url(CYCLE, group) for group in GROUPS}
         assert "SQL" in data.airports
