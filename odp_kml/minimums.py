@@ -18,7 +18,7 @@ _TAKEOFF_MINIMUMS_ENTRY = re.compile(
     re.MULTILINE,
 )
 _STANDARD_MIN_CLIMB = re.compile(
-    r"\bstd\. with a min\. climb of (\d+) ft per NM(?: (?:to|until passing) (\d+)\b)?"
+    r"\bstd\.? with a min\. climb of (\d+) ft per NM(?: (?:to|until passing) (\d+)\b)?"
 )
 _RUNWAY_ID = re.compile(r"(\d{1,2})([LRC]?)((?:/[LRC])*)")
 _SPEED = re.compile(r"\b\d{2,3} ?(?:K|KIAS|KTS?|knots)\b", re.IGNORECASE)
