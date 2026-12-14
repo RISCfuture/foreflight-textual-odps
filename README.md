@@ -36,19 +36,26 @@ with certainty:
   "climb runway heading", which follows the runway's own course
   (`rwy hdg`), and a climb that names no heading at all ("climb to 1200
   before turning left"), drawn straight out along the runway and labelled
-  with its altitude alone.
+  with its altitude alone. A direct to a fix the runway's own course
+  reaches ("climb direct BAM VORTAC") flies straight on to it.
 - Radial intercepts and tracking to an altitude, fix, DME distance, or the
   navaid; an altitude climbed to on the way to a fix ("to 3000 via FSM
   R-064 to FSM VORTAC", "R-242 to SAC VORTAC to 2000", or on a turn
   direct: "climbing right turn to 7000 direct RAP VORTAC") is labelled
   where the leg ends. One before "direct" on a plain climb ("climb to 7000
   direct IDA VOR/DME") may be reached before the climb turns toward the
-  fix, so that route is not drawn. A route that turns onto a radial's
-  course beside the radial ("climbing right turn to 3000 via FSM R-064")
-  joins it from within 0.5 NM or within half-scale deflection of it (5° as
-  seen from the navaid, at most 2 NM); a runway's route whose printed
-  heading runs within 15° of its radial ("heading 164° and FFU R-341")
-  joins it from within half-scale. More than 0.5 NM off, the route
+  fix, so that route is not drawn. A radial leg to an altitude the
+  schematic climb would reach only beyond the fix the route flies to next
+  along that radial (a hold there, or the radial flown on to a fix:
+  "intercept CVV R-247 to 5400... proceed on CVV R-247 to JIGEB") ends at
+  that fix. A shared tail along a radial printed without "inbound" or
+  "outbound" goes on the way every route into it already tracks the
+  radial, when its end lies ahead of each. A route that turns onto a
+  radial's course beside the radial ("climbing right turn to 3000 via FSM
+  R-064") joins it from within 0.5 NM or within half-scale deflection of
+  it (5° as seen from the navaid, at most 2 NM); a runway's route whose
+  printed heading runs within 15° of its radial ("heading 164° and FFU
+  R-341") joins it from within half-scale. More than 0.5 NM off, the route
   converges on the radial at 20°; any farther off, it is not drawn. A
   heading printed with no terminator is held until the radial that follows
   it is intercepted ("heading 170°, thence ... on RZS R-185"). A turn to
@@ -266,6 +273,8 @@ used whenever the text does not otherwise constrain the geometry:
 | Turn start | 400 ft above the DER (departure end of runway) |
 | Climb gradient for altitude legs | Published minimum up to the altitude it is published to, 200 ft/NM above it or when none is published |
 | Climb naming no heading or route ("climb to 1200 before turning left") | Straight out along the runway's course while every earlier leg has held it; refused anywhere else |
+| Direct to a fix on the runway's course | Straight on from the turn start, with no turn, when the route so far runs within 0.01 NM of the line from the DER to the fix |
+| Altitude on a radial the climb reaches beyond the next fix along it | Reached at that fix, where the route holds or goes on along the radial |
 | Intercept heading not printed ("climbing left turn to intercept PUB R-274") | 45° to the radial, on the side of it the turn leaves the aircraft: the optimum angle FAA Order 8260.3F ¶13-3-3b(2) takes "when a heading is not defined" (minimum 15°, optimum 30°–45°). Not drawn if the turn onto it exceeds 270°, or differs by more than 45° from the turn onto the radial's course |
 | Turn rolling out close beside the radial to intercept | Within 0.5 NM of it: roll out on the radial's course, then converge on the radial at 20° |
 | Route on a radial's course beside the radial | Joined from within 0.5 NM of it or within half-scale deflection (5° from the navaid, at most 2 NM), at which a pilot counts as established on a course; more than 0.5 NM off, converging on it at 20° |
@@ -273,7 +282,7 @@ used whenever the text does not otherwise constrain the geometry:
 | Radial sense not printed, flown to an altitude | Within 60° of the printed heading, else of a runway route's course, or 60°–120° into its stated turn (all routes into a shared tail agreeing); a turn to intercept it takes it so only from within 0.5 NM and 3° of the radial |
 | Intercept with no turn printed ("then intercept CVV R-014") | Only from within 0.5 NM and 3° of the radial: the shorter turn onto its course, at most 60° |
 | Course printed as a compass direction ("before proceeding northbound") | The direction's true bearing, turned onto the shorter way unless the side is printed; no stub for two directions ("west or northwest") |
-| Fix where a radial leg ends | Reached within 0.5 NM abeam of it, the half-scale deflection; a hold or sector branch there sets out from the fix itself, joined to it by a line from where the radial ends |
+| Fix where a radial leg ends | Reached within 0.5 NM abeam of it, the half-scale deflection, or within 0.5 NM of it when the text names it as the DME distance the leg ends at, which NASR may place it a little off ("to TOMBS INT/FHU 12.76 DME"); a hold or sector branch there sets out from the fix itself, joined to it by a line from where the radial ends |
 | Airway direction of flight ("westbound on V326") | The one way along the airway from the fix whose first segment lies within 67.5° of the direction, read as magnetic at the airport |
 | Heading to intercept an airway | Its first crossing of the airway within 30 NM after the turn, at 15° or more |
 | Radial along an airway | Within 2° of the airway's course from the navaid |

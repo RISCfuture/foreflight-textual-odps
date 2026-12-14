@@ -215,6 +215,23 @@ def test_climbing_right_turn_direct_arcs_tangentially_onto_the_fix():
     assert vertices[-1] == pytest.approx((8.0, 0.0), abs=1e-6)
 
 
+@pytest.mark.parametrize(("fix", "draws"), [((0.005, 2.3), True), ((0.2, 2.3), False)])
+def test_direct_to_a_fix_on_the_runway_course_flies_straight_on_to_it(fix, draws):
+    """The fix lies 0.3 NM past the turn start: where the runway's course
+    already runs straight from the DER to it, it needs no turn; 5° off that
+    course, the turn onto it cannot reach it."""
+    procedure = resolved(group(Direct(FixRef("FIX"))), points=(point("FIX", *fix),))
+
+    if draws:
+        vertices = route_vertices(draw(procedure))
+        assert len(vertices) == 4
+        assert vertices[-1] == pytest.approx(fix, abs=1e-6)
+    else:
+        with pytest.raises(Degenerate) as raised:
+            draw(procedure)
+        assert raised.value.signature == "fix inside turn circle"
+
+
 def test_direct_to_fix_inside_turn_circle_is_degenerate():
     leg = ClimbingTurn(Turn.RIGHT, Direct(FixRef("ABEAM")))
 
@@ -780,6 +797,20 @@ def test_hold_fix_behind_is_degenerate():
     assert raised.value.signature == "hold fix behind"
 
 
+def test_hold_at_the_fix_a_leg_ended_at_by_name_starts_there():
+    """CARRO lies just behind where R-360 (true) reaches 12 DME."""
+    until = Dme(NavaidRef("VOR"), 12.0, FixRef("CARRO"))
+    leg = Radial(NavaidRef("VOR"), magnetic(0), outbound=True, until=until)
+    hold = ClimbInHold(FixRef("CARRO"), HoldSpec(None, Turn.RIGHT, 0), feet(9000))
+    points = (point("VOR", 0.0, 0.0, VARIATION), point("CARRO", 0.1, 11.9))
+
+    drawing = draw(resolved(group(leg, hold), points=points))
+
+    assert not any("direct" in line.name for line in polylines(drawing))
+    racetrack = polylines(drawing, Style.HOLD)[0]
+    assert xy(racetrack.points[0]) == pytest.approx((0.1, 11.9), abs=1e-6)
+
+
 @pytest.mark.parametrize("altitude", [4000, 5000, 5035])
 def test_climb_heading_to_an_altitude_not_above_the_climb_start_is_degenerate(
     altitude,
@@ -1256,10 +1287,17 @@ def test_turns_into_the_tail_must_be_every_group_or_none():
     [
         Direct(FixRef("FIX")),
         Radial(NavaidRef("VOR"), magnetic(0), True, AtFix(FixRef("FIX"))),
+        Radial(
+            NavaidRef("VOR"),
+            magnetic(0),
+            True,
+            Dme(NavaidRef("VOR"), 11.8, FixRef("FIX")),
+        ),
     ],
 )
 def test_crossing_is_labelled_at_the_fix_the_route_reached(route):
-    """FIX lies 0.3 NM east of R-360 (true), where a radial flown to it ends."""
+    """FIX lies 0.3 NM east of R-360 (true), where a radial flown to it ends,
+    and just beyond 11.8 DME, which the text may name it by."""
     crossing = CrossAt(FixRef("FIX"), feet(9000, AltitudeKind.AT_OR_ABOVE))
     points = (point("VOR", 0.0, 0.0, VARIATION), point("FIX", 0.3, 12.0))
 
@@ -1341,8 +1379,10 @@ def test_altitude_climbed_on_the_way_to_a_fix_is_labelled_and_held_there():
     )
 
 
-def test_tail_along_a_radial_starts_where_the_first_route_joined_it():
-    """RWY 36 joins R-180 (true) south of where RWY 18 does; both fly it north."""
+@pytest.mark.parametrize("outbound", [False, None])
+def test_tail_along_a_radial_starts_where_the_first_route_joined_it(outbound):
+    """RWY 36 joins R-180 (true) south of where RWY 18 does; both fly it north,
+    the way the tail goes on to the VOR whether or not it says "inbound"."""
     vor = NavaidRef("VOR")
     radial = magnetic(180)
     procedure = resolved(
@@ -1352,9 +1392,9 @@ def test_tail_along_a_radial_starts_where_the_first_route_joined_it():
             Thence(),
             runways=("18",),
         ),
-        runways=(runway(), runway("18", course=180.0, der=(0.0, 6.0))),
+        runways=(runway(), runway("18", course=180.0, der=(0.0, 8.0))),
         points=(point("VOR", 3.0, 20.0, VARIATION),),
-        shared_tail=(Radial(vor, radial, False, AtFix(vor)),),
+        shared_tail=(Radial(vor, radial, outbound, AtFix(vor)),),
     )
 
     drawing = draw(procedure)
@@ -1366,3 +1406,52 @@ def test_tail_along_a_radial_starts_where_the_first_route_joined_it():
     ]
     assert xy(tail.points[0])[1] < 4.0
     assert xy(tail.points[-1]) == pytest.approx((3.0, 20.0), abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("after", "end", "texts"),
+    [
+        (
+            (
+                ClimbInHold(
+                    NavaidRef("VOR"), HoldSpec(None, Turn.RIGHT, 0), feet(11000)
+                ),
+            ),
+            (3.0, 20.0),
+            ["9800'", "Hold 000° RT 11000'"],
+        ),
+        (
+            (
+                Thence(),
+                Radial(
+                    NavaidRef("VOR"),
+                    magnetic(180),
+                    None,
+                    Dme(NavaidRef("VOR"), 5.0, FixRef("FIX")),
+                ),
+                CrossAt(FixRef("FIX"), feet(11000, AltitudeKind.AT_OR_ABOVE)),
+            ),
+            (3.0, 15.0),
+            ["9800'", "VOR 5 DME"],
+        ),
+    ],
+)
+def test_altitude_beyond_the_next_fix_along_the_radial_is_reached_there(
+    after, end, texts
+):
+    """At 200 ft/NM, 9800 ft comes 1.5 NM past the VOR R-180 (true) is
+    flown inbound to: past a hold at the VOR, or past 5 DME, to which a
+    shared tail flies the radial on."""
+    leg = HeadingAndRadial(
+        magnetic(90), NavaidRef("VOR"), magnetic(180), False, feet(9800)
+    )
+    procedure = resolved(
+        group(leg, after[0]),
+        points=(point("VOR", 3.0, 20.0, VARIATION), point("FIX", 3.05, 15.0)),
+        shared_tail=after[1:] or None,
+    )
+
+    drawing = draw(procedure)
+    (inbound,) = [line for line in polylines(drawing) if line.name.endswith("inbound")]
+    assert xy(inbound.points[-1]) == pytest.approx(end, abs=1e-6)
+    assert set(texts) <= {lbl.text for lbl in labels(drawing)}

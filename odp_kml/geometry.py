@@ -62,6 +62,7 @@ from .procedure import (
     Direct,
     Dme,
     EnrouteAltitude,
+    FixRef,
     HeadingAndRadial,
     HeadingRange,
     HeadingSector,
@@ -429,7 +430,11 @@ class _Pen:
     `straight_out` holds while every leg flown has kept to the runway's own
     course, from its DER. `open_heading` marks a route left on a heading
     printed with no terminator, which it holds until it intercepts the next
-    leg's radial. `runways` are those the route departs from.
+    leg's radial. `runways` are those the route departs from. `der` is
+    where a runway's route sets out. `fix` names the fix a leg ended at by
+    the text ("to TOMBS INT/FHU 12.76 DME"), which the route has reached
+    wherever the leg's own terminator put its end, until it moves on.
+    `ahead` is the leg the route flies after the one being drawn, if any.
     """
 
     ctx: _Context
@@ -440,6 +445,9 @@ class _Pen:
     base_alt_ft: float
     climb: _Climb
     runway_course: float | None = None
+    der: Vec | None = None
+    fix: str | None = None
+    ahead: Leg | None = None
     straight_out: bool = False
     turn_pending: bool = False
     pending_direction: Turn | None = None
@@ -471,7 +479,7 @@ class _Pen:
             self.at, self.course, delta, self.ctx.radius, self.ctx.params.arc_step_deg
         )
         self.along_nm += self.ctx.radius * math.radians(abs(delta))
-        self.at, self.course = points[-1], course
+        self.at, self.course, self.fix = points[-1], course, None
         return points, sign(delta)
 
     def straight_to(self, end: Vec) -> None:
@@ -479,7 +487,7 @@ class _Pen:
         if length > 0:
             self.along_nm += length
             self.course = bearing(self.at, end)
-        self.at = end
+        self.at, self.fix = end, None
 
     def label_side(self, turn_side: int) -> float:
         """Bearing for offsetting a label: outside the turn, else right."""
@@ -500,8 +508,14 @@ def _draw_runway_group(ctx: _Context, runway_group: RunwayGroup) -> list[_Pen]:
     ]
     for pen in pens:
         pen.group = runway_group.runways
-        _draw_legs(pen, runway_group.legs)
+        _draw_legs(pen, runway_group.legs, after=_tail_start(ctx, runway_group))
     return pens
+
+
+def _tail_start(ctx: _Context, runway_group: RunwayGroup) -> Leg | None:
+    """The shared tail's first leg, when the group continues into it."""
+    tail = ctx.resolved.procedure.shared_tail
+    return tail[0] if tail and _continues_to_tail(runway_group) else None
 
 
 def _continues_to_tail(runway_group: RunwayGroup) -> bool:
@@ -525,13 +539,12 @@ def _draw_shared_tail(ctx: _Context, pens: list[_Pen], legs: tuple[Leg, ...]) ->
         if not all(pending):
             raise Degenerate("shared tail start mismatch", "turns into the tail")
         for pen in pens:
-            _draw_legs(pen, legs[:1], pen.pending_direction)
+            _draw_legs(pen, legs[:1], pen.pending_direction, after=_second(legs))
         legs = legs[1:]
         if not legs:
             _end_routes(pens)
             return
-    first = _shared_radial_start(ctx, pens, legs[0]) or _converged(pens)
-    _require_one_sense(ctx, pens, legs[0])
+    first = _shared_start(ctx, pens, legs[0])
     first.straight_out = False
     first.runways = tuple(
         runway
@@ -543,6 +556,21 @@ def _draw_shared_tail(ctx: _Context, pens: list[_Pen], legs: tuple[Leg, ...]) ->
     first.group = ()
     _draw_legs(first, legs)
     _end_routes([first])
+
+
+def _second(legs: tuple[Leg, ...]) -> Leg | None:
+    return legs[1] if len(legs) > 1 else None
+
+
+def _shared_start(ctx: _Context, pens: list[_Pen], leg: Leg) -> _Pen:
+    """The route the tail is drawn on from, setting out on `leg`: where the
+    routes converge, or the one that joined the radial `leg` goes on along
+    farthest back."""
+    if all(_has_flown(pen, leg) for pen in pens):
+        return _converged(pens)
+    first = _shared_radial_start(ctx, pens, leg) or _converged(pens)
+    _require_one_sense(ctx, pens, leg)
+    return first
 
 
 def _flies_first_tail_leg(pen: _Pen, first: Leg) -> bool:
@@ -581,24 +609,27 @@ def _shared_radial_start(ctx: _Context, pens: list[_Pen], leg: Leg) -> _Pen | No
     """When the tail goes on along a radial every route is already tracking,
     the route that joined it farthest back, since the others fly part of it.
 
-    ``None`` unless every route is on that radial, flying it the same way.
+    ``None`` unless every route is on that radial, flying it the same way,
+    the way the leg goes: as printed, else toward where it ends from each
+    route.
     """
-    if not isinstance(leg, Radial) or leg.outbound is None:
+    if not isinstance(leg, Radial):
         return None
     navaid = ctx.xy(leg.navaid.ident)
     radial_course = _radial_true(ctx, leg)
-    track = _tracking_course(leg, radial_course)
-    placed = []
-    for pen in pens:
-        along, across = along_across(sub(pen.at, navaid), radial_course)
-        if (
-            along < 0
-            or abs(across) > ON_RADIAL_TOLERANCE_NM
-            or abs(wrap180(pen.course - track)) > ON_TRACK_DEG
-        ):
-            return None
-        placed.append((along, pen))
-    pick = min if leg.outbound else max
+    if not all(_on_radial(pen.at, navaid, radial_course) for pen in pens):
+        return None
+    senses = {_with_sense(ctx, leg, pen.at, pen.course).outbound for pen in pens}
+    if len(senses) > 1:
+        return None
+    (outbound,) = senses
+    track = radial_course if outbound else (radial_course + 180) % 360
+    if any(abs(wrap180(pen.course - track)) > ON_TRACK_DEG for pen in pens):
+        return None
+    placed = [
+        (along_across(sub(pen.at, navaid), radial_course)[0], pen) for pen in pens
+    ]
+    pick = min if outbound else max
     return pick(placed, key=lambda item: item[0])[1]
 
 
@@ -688,6 +719,7 @@ def _start_runway(ctx: _Context, start: RunwayStart) -> _Pen:
         start.der_elevation_ft + DER_CROSSING_HEIGHT_FT,
         climb,
         runway_course=start.course_true,
+        der=der,
         straight_out=True,
         runways=(start.runway,),
     )
@@ -702,13 +734,27 @@ def _turn_start_nm(pen: _Pen) -> float:
     return max(MIN_TURN_START_NM, pen.climb.nm_between(pen.base_alt_ft, turn_start_ft))
 
 
-def _draw_legs(pen: _Pen, legs: tuple[Leg, ...], direction: Turn | None = None) -> None:
-    """Draw `legs` in order; `direction` is a turn owed to the first of them."""
+def _draw_legs(
+    pen: _Pen,
+    legs: tuple[Leg, ...],
+    direction: Turn | None = None,
+    after: Leg | None = None,
+) -> None:
+    """Draw `legs` in order; `direction` is a turn owed to the first of them,
+    and `after` the leg the route flies once they are done."""
     pen.ctx.group = pen.group
     for index, leg in enumerate(legs):
         start, course = pen.at, pen.course
         if isinstance(leg, AirwayAlternatives) and legs[index + 1 :]:
             raise Degenerate("leg after airway alternatives", repr(legs[index + 1]))
+        pen.ahead = next(
+            (
+                later
+                for later in (*legs[index + 1 :], after)
+                if later is not None and not isinstance(later, Thence)
+            ),
+            None,
+        )
         _draw_leg(pen, leg, direction if index == 0 else None)
         pen.straight_out &= _keeps_to_runway_course(leg)
         if not isinstance(leg, Thence):
@@ -776,6 +822,8 @@ def _draw_leg(pen: _Pen, leg: Leg, direction: Turn | None) -> None:
             _heading_range(pen, leg, direction)
         case Direct():
             _direct(pen, leg, direction)
+        case Radial() if _has_flown(pen, leg):
+            _label_flown(pen, leg)
         case Radial() if pen.open_heading and direction is None:
             _hold_heading_to_radial(pen, leg)
         case Radial(intercept=True):
@@ -921,7 +969,7 @@ def _sector_branch(pen: _Pen, leg: SectorBranch) -> None:
     """
     ctx = pen.ctx
     fix = ctx.xy(leg.fix.ident)
-    if not _reached(pen, fix):
+    if not _reached(pen, fix, leg.fix.ident):
         away = distance(pen.at, fix)
         raise Degenerate(
             "sector branch away from its fix", f"{leg.fix.ident} {away:.2f} NM away"
@@ -1397,7 +1445,8 @@ def _require_climb(pen: _Pen, altitude: Altitude) -> None:
 
 
 def _direct(pen: _Pen, leg: Direct, direction: Turn | None) -> None:
-    """Arc from the current course onto the tangent line through the fix.
+    """Arc from the current course onto the tangent line through the fix, or
+    fly straight on to a fix the runway's own course reaches.
 
     An altitude climbed to on the way is labelled beside the fix, and the
     climb goes no higher until a later leg climbs on, as on a radial.
@@ -1406,7 +1455,10 @@ def _direct(pen: _Pen, leg: Direct, direction: Turn | None) -> None:
     ident = leg.target.ident
     name = _leg_name(pen, direction, f"direct {ident}")
     target = ctx.xy(ident)
-    points = _turn_toward(pen, target, direction, leg)
+    if direction is None and _on_runway_course(pen, target):
+        points = [pen.at]
+    else:
+        points = _turn_toward(pen, target, direction, leg)
     pen.straight_to(target)
     ctx.polyline(name, Style.ROUTE, [*points, target])
     _arrowhead(pen, name, Style.ROUTE, target, pen.course)
@@ -1428,6 +1480,19 @@ def _turn_toward(pen: _Pen, target: Vec, direction: Turn | None, leg) -> list[Ve
     points, _ = pen.turn_onto(bearing(centre, tangent) + 90 * side, _turn(side))
     _require_length(distance(tangent, target), leg)
     return points
+
+
+def _on_runway_course(pen: _Pen, target: Vec) -> bool:
+    """Whether a route still straight out along its runway's course reaches
+    `target` with no turn: it lies ahead, and the route so far runs within
+    `ARRIVAL_TOLERANCE_NM` of the line from the DER to it."""
+    if not pen.straight_out or pen.der is None:
+        return False
+    beside = along_across(sub(pen.at, pen.der), bearing(pen.der, target))[1]
+    return (
+        along_across(sub(target, pen.at), pen.course)[0] > 0
+        and abs(beside) <= ARRIVAL_TOLERANCE_NM
+    )
 
 
 def _turn_side(pen: _Pen, target: Vec, direction: Turn | None) -> int:
@@ -1660,6 +1725,13 @@ def _intercept_on[L: (Radial, HeadingAndRadial)](
     _track_radial(pen, leg, name, [*points, *rounding, *joining], side)
 
 
+def _on_radial(at: Vec, navaid: Vec, radial_course: float) -> bool:
+    """Whether `at` lies on the radial itself, not its extension behind the
+    navaid, within `ON_RADIAL_TOLERANCE_NM` of it."""
+    along, across = along_across(sub(at, navaid), radial_course)
+    return along >= 0 and abs(across) <= ON_RADIAL_TOLERANCE_NM
+
+
 def _rolled_out_on_radial(
     pen: _Pen, refusal: Degenerate, navaid: Vec, radial_course: float
 ) -> bool:
@@ -1794,9 +1866,10 @@ def _join_radial(
     farther off is refused."""
     ctx = pen.ctx
     navaid = ctx.xy(leg.navaid.ident)
-    along, across = along_across(sub(pen.at, navaid), _radial_true(ctx, leg))
-    if along >= 0 and abs(across) <= ON_RADIAL_TOLERANCE_NM:
+    radial_course = _radial_true(ctx, leg)
+    if _on_radial(pen.at, navaid, radial_course):
         return []
+    along, across = along_across(sub(pen.at, navaid), radial_course)
     if not (
         converging
         and _within_deflection(along, across, HALF_SCALE_DEG, HALF_SCALE_MAX_NM)
@@ -1822,10 +1895,11 @@ def _track_radial(
     ctx = pen.ctx
     navaid = ctx.xy(leg.navaid.ident)
     joined = pen.at
-    end = _tracking_end(pen, leg, navaid)
+    end, fix = _tracking_end(pen, leg, navaid)
     if not isinstance(leg.until, Altitude | AirwayMea):
         _require_length(along_across(sub(end, joined), pen.course)[0], leg)
     pen.straight_to(end)
+    pen.fix = fix
     ctx.polyline(name, Style.ROUTE, [*points, end])
     _arrowhead(pen, name, Style.ROUTE, end, pen.course)
     if terminator := _terminator_label(ctx, leg.until):
@@ -1838,6 +1912,15 @@ def _track_radial(
         )
     far = max(joined, end, key=lambda p: distance(navaid, p))
     _draw_radial(ctx, leg, navaid, far)
+
+
+def _named_end(until) -> str | None:
+    """The fix a radial leg's terminator names: the one it is flown to, or
+    the one at its DME distance."""
+    match until:
+        case AtFix(target=target) | Dme(fix=FixRef() as target):
+            return target.ident
+    return None
 
 
 def _terminator_label(ctx: _Context, until) -> str | None:
@@ -1853,33 +1936,110 @@ def _terminator_label(ctx: _Context, until) -> str | None:
     return None
 
 
-def _tracking_end(pen: _Pen, leg: Radial | HeadingAndRadial, navaid: Vec) -> Vec:
-    """Where tracking the radial stops: at the navaid, an altitude, a fix or a DME."""
+def _tracking_end(
+    pen: _Pen, leg: Radial | HeadingAndRadial, navaid: Vec
+) -> tuple[Vec, str | None]:
+    """Where tracking the radial stops (at the navaid, an altitude, a fix or
+    a DME), and the fix the route has reached there, if the text names one.
+
+    An altitude the climb would reach only beyond the fix the route flies
+    to next along the radial is reached by that fix.
+    """
     ctx = pen.ctx
     match leg.until:
         case None if not leg.outbound:
-            return navaid
+            return navaid, None
         case AtFix(target=target) if target.ident == leg.navaid.ident:
-            return navaid
+            return navaid, target.ident
         case AtFix(target=target):
-            fix = ctx.xy(target.ident)
-            along, across = along_across(sub(fix, pen.at), pen.course)
-            if abs(across) > ON_RADIAL_TOLERANCE_NM:
-                raise Degenerate("off radial", f"{target.ident} {across:.2f} NM abeam")
-            return offset(pen.at, pen.course, along)
+            return _abeam_on_track(pen, target.ident), target.ident
         case Dme(navaid=dme, nm=nm, fix=fix) if dme.ident == leg.navaid.ident:
             end = offset(navaid, _radial_true(ctx, leg), nm)
             if fix is not None:
                 _require_at(ctx, fix.ident, end, leg)
-            return end
+            return end, _named_end(leg.until)
         case Altitude(feet=feet):
             end = _climbed_to(pen, feet)
+            ahead = _fix_ahead(pen, leg)
+            if ahead is not None and ahead[1] < distance(pen.at, end):
+                ident, along = ahead
+                return offset(pen.at, pen.course, along), ident
             if not leg.outbound and along_across(sub(navaid, end), pen.course)[0] < 0:
                 _unsupported(leg)
-            return end
+            return end, None
         case AirwayMea() if leg.outbound:
-            return _airway_mea_end(pen, leg, navaid)
+            return _airway_mea_end(pen, leg, navaid), None
     _unsupported(leg)
+
+
+def _abeam_on_track(pen: _Pen, ident: str) -> Vec:
+    """The point on the course flown abeam the fix, which must lie within
+    `ON_RADIAL_TOLERANCE_NM` of it."""
+    along, across = along_across(sub(pen.ctx.xy(ident), pen.at), pen.course)
+    if abs(across) > ON_RADIAL_TOLERANCE_NM:
+        raise Degenerate("off radial", f"{ident} {across:.2f} NM abeam")
+    return offset(pen.at, pen.course, along)
+
+
+def _fix_ahead(pen: _Pen, leg: Radial | HeadingAndRadial) -> tuple[str, float] | None:
+    """The fix the route flies to next straight on along the radial `leg`
+    tracks, and how far ahead it lies: a hold's fix on the radial, or the
+    end the same radial is flown on to (its DME distance, where the fix it
+    names must lie, or its fix). A leg flown inbound reaches none beyond
+    the navaid."""
+    ctx = pen.ctx
+    navaid = ctx.xy(leg.navaid.ident)
+    match pen.ahead:
+        case ClimbInHold(fix=fix):
+            ident, at = fix.ident, ctx.xy(fix.ident)
+        case Radial(until=Dme(navaid=dme, nm=nm, fix=FixRef() as fix)) as later if (
+            dme.ident == leg.navaid.ident and _flown_on(later, leg)
+        ):
+            ident, at = fix.ident, offset(navaid, _radial_true(ctx, leg), nm)
+            _require_at(ctx, ident, at, later)
+        case Radial(until=AtFix(target=target)) as later if _flown_on(later, leg):
+            ident, at = target.ident, ctx.xy(target.ident)
+        case _:
+            return None
+    along, across = along_across(sub(at, pen.at), pen.course)
+    to_navaid = along_across(sub(navaid, pen.at), pen.course)[0]
+    if (
+        along <= 0
+        or abs(across) > ON_RADIAL_TOLERANCE_NM
+        or (not leg.outbound and along > to_navaid + ARRIVAL_TOLERANCE_NM)
+    ):
+        return None
+    return ident, along
+
+
+def _flown_on(later: Radial, leg: Radial | HeadingAndRadial) -> bool:
+    """Whether `later` goes on along the radial `leg` tracks, the same way."""
+    return (later.navaid.ident, later.radial) == (leg.navaid.ident, leg.radial) and (
+        later.outbound in (None, leg.outbound)
+    )
+
+
+def _has_flown(pen: _Pen, leg: Leg) -> bool:
+    """Whether the route already stands at the fix a radial `leg` ends at,
+    on that radial and tracking it."""
+    if not isinstance(leg, Radial) or pen.fix != _named_end(leg.until):
+        return False
+    navaid = pen.ctx.xy(leg.navaid.ident)
+    radial_course = _radial_true(pen.ctx, leg)
+    off_track = abs(wrap180(pen.course - radial_course))
+    return (
+        pen.fix is not None
+        and _on_radial(pen.at, navaid, radial_course)
+        and min(off_track, 180 - off_track) <= ON_TRACK_DEG
+    )
+
+
+def _label_flown(pen: _Pen, leg: Radial) -> None:
+    """Label the DME distance of a radial leg the route has already flown,
+    left of where it stands should a label already stand there."""
+    if text := _terminator_label(pen.ctx, leg.until):
+        left = offset(pen.at, pen.course - 90, pen.ctx.params.label_offset_nm)
+        pen.ctx.label(text, pen.at, left)
 
 
 def _climbed_to(pen: _Pen, feet: int) -> Vec:
@@ -2177,19 +2337,22 @@ def _dashed_turn(pen: _Pen, name: str, course: float, direction: Turn | None) ->
 
 
 def _cross_at(pen: _Pen, leg: CrossAt) -> None:
-    """Label the altitude to cross the fix the route has just reached: at
-    it, or abeam it within `ON_RADIAL_TOLERANCE_NM`, where a radial flown to
-    the fix ends."""
+    """Label the altitude to cross the fix the route has just reached
+    (`_reached`)."""
     ctx = pen.ctx
     fix = ctx.xy(leg.fix.ident)
-    if not _reached(pen, fix):
+    if not _reached(pen, fix, leg.fix.ident):
         raise Degenerate("crossing off the route", repr(leg))
     _offset_label(pen, format_altitude(leg.altitude, ctx.params.label_style), fix, 0)
 
 
-def _reached(pen: _Pen, fix: Vec) -> bool:
-    """Whether the route has reached `fix`: it ends at it, or abeam it
-    within `ON_RADIAL_TOLERANCE_NM`, where a radial flown to the fix ends."""
+def _reached(pen: _Pen, fix: Vec, ident: str) -> bool:
+    """Whether the route has reached `fix`: it ends at it, abeam it within
+    `ON_RADIAL_TOLERANCE_NM`, where a radial flown to the fix ends, or within
+    `ON_RADIAL_TOLERANCE_NM` of it, where a leg the text flies to the fix
+    ends ("to TOMBS INT/FHU 12.76 DME")."""
+    if pen.fix == ident:
+        return distance(pen.at, fix) <= ON_RADIAL_TOLERANCE_NM
     along, across = along_across(sub(fix, pen.at), pen.course)
     return abs(along) <= ARRIVAL_TOLERANCE_NM and abs(across) <= ON_RADIAL_TOLERANCE_NM
 
@@ -2205,7 +2368,7 @@ def _climb_in_hold(pen: _Pen, leg: ClimbInHold) -> None:
     ident = leg.fix.ident
     spec = _hold_spec(ctx, leg)
     fix = ctx.xy(ident)
-    if _reached(pen, fix):
+    if _reached(pen, fix, ident):
         _join_from_abeam(pen, fix, ident)
     else:
         _require_ahead(pen, fix, leg)
@@ -2220,14 +2383,14 @@ def _climb_in_hold(pen: _Pen, leg: ClimbInHold) -> None:
     inbound_middle = offset(fix, inbound + 180, length / 2)
     label_at = offset(inbound_middle, inbound - 90 * side, ctx.params.label_offset_nm)
     ctx.label(hold_label(spec, leg.until, ctx.params.label_style), label_at)
-    pen.at, pen.course = fix, inbound
+    pen.at, pen.course, pen.fix = fix, inbound, ident
     if isinstance(leg.until, Altitude):
         pen.base_alt_ft, pen.along_nm = leg.until.feet, 0.0
 
 
 def _join_from_abeam(pen: _Pen, fix: Vec, ident: str) -> None:
     """Move the pen onto a fix it has reached (`_reached`), drawing a
-    straight line from where a radial flown to the fix ends abeam of it."""
+    straight line from where the leg flown to the fix ends beside it."""
     if distance(pen.at, fix) > ARRIVAL_TOLERANCE_NM:
         pen.ctx.polyline(
             _leg_name(pen, None, f"to {ident}"), Style.ROUTE, [pen.at, fix]
