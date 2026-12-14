@@ -96,6 +96,22 @@ with certainty:
   for the other headings instead ("or min. climb of 415 ft per NM to 1600
   for headings 101° through 314°") names no route, so only the
   fan is drawn.
+- A branch at the fix a route has just reached, by the course departing
+  it ("aircraft departing MZB VORTAC R-180 CW R-360 climb on course. All
+  others climb in MZB VORTAC holding pattern ..."), as a fan from that
+  fix whose edges run straight out along the limiting radials, or
+  headings ("aircraft departing MENDO INT heading 230° CW 150°"), beside
+  the route all others fly on from the fix. The fan is labelled with the
+  fix and the sectors as printed, and any turn onto the course
+  (`MZB R-180 CW R-360`, `LT BTG R-160 CW R-329`). The other branch may
+  instead name exactly the courses the sectors leave out ("Departures via
+  GUP R-243 CW R-189 climb in GUP holding pattern ..."). A branch is not
+  drawn when the route has not reached its fix (one from the runway: "Rwy
+  3, turn right, aircraft departing FLG VOR/DME R-160 CW R-175 ..."), for
+  sectors of another navaid or an airway ("aircraft departing NIKOL on
+  V244 ..."), when a sector climbs to an altitude of its own, nor when the
+  other branch does ("to cross PDZ VORTAC at or above: R-141 CW R-230
+  4000, ..."), nor when a sentence after it goes on flying a route.
 - VCOA (visual climb over airport) circles, around the airport or the fix
   or navaid the climb crosses ("cross CVO VOR/DME at or above 3500"),
   including airports whose only procedure is a VCOA and visual climbs
@@ -221,6 +237,8 @@ used whenever the text does not otherwise constrain the geometry:
 | Heading-range wedge | 1 NM schematic radius from the turn start, or 0.3 NM beyond where the widest turn onto a limiting heading ends |
 | Wedge edges | Turn off the arriving course at the standard turn radius, like every other turn: the published way, else the way that passes only through headings inside the range where just one does, else the shorter |
 | Shared heading-range wedge | Turn starts within 1.5 NM of each other |
+| Sector-branch wedge | 1 NM schematic radius from the fix, its edges straight out from it |
+| Sector branch at a fix reached abeam | Within 0.5 NM, where a radial flown to the fix ends: both branches set out from the fix itself |
 | Wedge label clearance | Labels sized for about 20 NM across an iPad screen |
 | Runway-group shades | Same perceived lightness as the airport's color; hue within 15° of it and at most a third of the way to a comparably vivid palette color; chroma down to 60% from four groups on |
 | Magnetic headings | Airport's variation of record (WMM if unpublished) |

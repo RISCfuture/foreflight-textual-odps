@@ -1521,6 +1521,9 @@ class _Parser(LegParser):
 
         ↓: the legs follow the last group's "thence ..." directly.
 
+        "All aircraft departing" opens a sector branch, the tail's first leg,
+        for all aircraft.
+
         tail-vcoa := "Or" inline-vcoa, a sentence of its own straight after
         tail legs that end on course ("... before proceeding on course. Or for
         climb in visual conditions cross ..."). It is read only when every
@@ -1536,10 +1539,11 @@ class _Parser(LegParser):
         dotted = self._accept("...") or after_thence
         if dotted:
             self._accept("thence")
-        for_all = self._accept("all", "aircraft")
-        if for_all:
+        for_all = self._peek("all", "aircraft")
+        if for_all and not self._peek_sector_branch():
+            self._expect("all", "aircraft")
             self._accept_any(",", ":")
-        elif not dotted:
+        elif not for_all and not dotted:
             raise self._unmatched()
         if dotted and not for_all and self._peek("to") and self._peek_navaid(1):
             self._end_entering_radials(groups)

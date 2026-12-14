@@ -775,8 +775,12 @@ Output: one Procedure object matching the response schema. Every object carries
   (turn_restriction L/R only for "before turning left/right" or "before
   left/right turn"; null otherwise; toward the compass directions printed
   for the course, "before proceeding north or northeast" is [N, NE], else [];
-  no leg follows it), and Thence (the "thence..." marker leading into a shared
-  tail).
+  no leg follows it), SectorBranch ("Aircraft departing MZB VORTAC R-180 CW
+  R-360 climb on course. All others climb in ...", after a leg reaching that
+  fix: sectors as printed, radials true for R-nnn sectors and false for
+  "heading 230° CW 150°", turn L/R only for "climbing left/right turn on
+  course", others the legs "all others" fly; no leg follows it), and Thence
+  (the "thence..." marker leading into a shared tail).
 - "All other courses: ..." (or "or climb on a heading between ...") after a
   HeadingRange is a further runway group for the same runways. So is "or min.
   climb of 415 ft per NM to 1600 for all other courses" (or for the headings the

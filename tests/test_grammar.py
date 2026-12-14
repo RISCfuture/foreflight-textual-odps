@@ -40,6 +40,7 @@ from odp_kml.procedure import (
     Radial,
     RunwayGroup,
     RunwayHeading,
+    SectorBranch,
     SpeedRestriction,
     StraightAhead,
     Thence,
@@ -1405,6 +1406,132 @@ def test_crossing_sentence_labels_the_fix_just_reached():
         Direct(lin),
         CrossAt(lin, Altitude(5000, AltitudeKind.AT_OR_ABOVE, "at or above 5000")),
     )
+
+
+MZB = NavaidRef("MZB", NavaidType.VORTAC)
+GUP = NavaidRef("GUP")
+MENDO = FixRef("MENDO")
+
+
+def at_or_above(feet: int) -> Altitude:
+    return Altitude(feet, AltitudeKind.AT_OR_ABOVE, f"at or above {feet}")
+
+
+@pytest.mark.parametrize(
+    ("text", "branch"),
+    [
+        pytest.param(
+            "Rwy 9, climbing left turn direct MZB VORTAC, thence...\nRwy 27, climbing "
+            "right turn direct MZB VORTAC, thence...\n...aircraft departing MZB "
+            "VORTAC R-180 CW R-360 climb on course. All others climb in MZB VORTAC "
+            "holding pattern (hold w, right turn, 075° inbound) to cross MZB VORTAC "
+            "at or above 2300 before proceeding on course.",
+            SectorBranch(
+                MZB,
+                (HeadingSector(180, 360, clockwise=True),),
+                True,
+                (
+                    ClimbInHold(
+                        MZB, HoldSpec(Compass8.W, Turn.RIGHT, 75), at_or_above(2300)
+                    ),
+                    ProceedOnCourse(),
+                ),
+            ),
+            id="radials, opening the shared tail",
+        ),
+        pytest.param(
+            "Rwy 6, turn left.\nAll aircraft climb direct GUP VORTAC. Departures via "
+            "GUP R-190 CW R-242 climbing left turn on course. Departures via GUP R-243 "
+            "CW R-189 climb in GUP holding pattern (SW, right turns, 047° inbound) to "
+            "cross GUP at or above 9000.",
+            SectorBranch(
+                GUP,
+                (HeadingSector(190, 242, clockwise=True),),
+                True,
+                (
+                    ClimbInHold(
+                        GUP, HoldSpec(Compass8.SW, Turn.RIGHT, 47), at_or_above(9000)
+                    ),
+                ),
+                Turn.LEFT,
+            ),
+            id="others named as the sectors' complement, with a turn on course",
+        ),
+        pytest.param(
+            "Rwy 12, climbing right turn heading 134° to intercept the PXN VORTAC "
+            "R-061 to MENDO INT. Aircraft departing MENDO INT heading 230° CW 150°, "
+            "climb on course. All others, climb in MENDO INT holding pattern (hold "
+            "NE, right turns, 241° inbound) to 3000.",
+            SectorBranch(
+                MENDO,
+                (HeadingSector(230, 150, clockwise=True),),
+                False,
+                (ClimbInHold(MENDO, HoldSpec(Compass8.NE, Turn.RIGHT, 241), to(3000)),),
+            ),
+            id="headings at a fix, continuing a runway's route",
+        ),
+    ],
+)
+def test_sector_branch_at_the_fix_just_reached(text, branch):
+    procedure = parse_departure_procedure(text, airport="XXX", amendment=None)
+
+    legs = procedure.shared_tail or procedure.runway_groups[-1].legs
+    assert legs[-1] == branch
+
+
+BRANCH_AT_PDZ = (
+    "Rwy 26, climbing left turn direct PDZ VORTAC. Aircraft departing PDZ R-091 CW "
+    "R-140 {on_course}. All others {others}"
+)
+PDZ_HOLD = (
+    "climb in PDZ VORTAC holding pattern (hold NE, right turns, 210° inbound) to "
+    "cross PDZ VORTAC at or above"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "signature"),
+    [
+        pytest.param(
+            "Rwy 3, turn right, aircraft departing FLG VOR/DME R-160 CW R-175 climb on "
+            "course. All others climb direct FLG VOR/DME.",
+            "sector branch at a fix not just reached",
+            id="from the runway",
+        ),
+        pytest.param(
+            BRANCH_AT_PDZ.format(
+                on_course="climb to 5000 on course", others=f"{PDZ_HOLD} 4900."
+            ),
+            'unmatched phrase "climb to <n> on"',
+            id="sector climbing to an altitude of its own",
+        ),
+        pytest.param(
+            BRANCH_AT_PDZ.format(
+                on_course="climb on course",
+                others=f"{PDZ_HOLD}: R-141 CW R-230 4900; R-281 CW R-090 7700.",
+            ),
+            "altitude by sector",
+            id="others climbing to altitudes by sector",
+        ),
+        pytest.param(
+            "Rwy 26, climbing left turn direct PDZ VORTAC. Aircraft departing PDZ "
+            "R-091 CW R-140 climb on course. Aircraft departing PDZ R-140 CW R-090 "
+            f"{PDZ_HOLD} 4900.",
+            "other branch not the sectors' complement",
+            id="others named as sectors that overlap",
+        ),
+        pytest.param(
+            BRANCH_AT_PDZ.format(
+                on_course="climb on course",
+                others=f"{PDZ_HOLD} 4900. Proceed direct PDZ VORTAC.",
+            ),
+            "leg after a sector branch",
+            id="a sentence after the branch",
+        ),
+    ],
+)
+def test_sector_branch_is_refused(text, signature):
+    assert signature_of(text) == signature
 
 
 @pytest.mark.parametrize(

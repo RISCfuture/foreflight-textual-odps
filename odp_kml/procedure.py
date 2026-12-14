@@ -317,7 +317,7 @@ class GraphicDeparture:
     name: str
 
 
-Leg = (
+BranchLeg = (
     ClimbHeading
     | RunwayHeading
     | StraightAhead
@@ -333,6 +333,31 @@ Leg = (
     | Thence
     | GraphicDeparture
 )
+"""Every leg but a `SectorBranch`."""
+
+
+@dataclasses.dataclass(frozen=True)
+class SectorBranch:
+    """Branch at the fix the route has just reached by the course departing
+    it: aircraft departing `fix` within `sectors` climb on course, and all
+    others fly `others`. "Aircraft departing MZB VORTAC R-180 CW R-360 climb
+    on course. All others climb in MZB VORTAC holding pattern ...".
+
+    `radials` marks sectors printed as the navaid's radials ("R-180 CW
+    R-360") rather than as headings ("heading 230° CW 150°"). `turn` is a
+    turn printed onto the course ("climbing left turn on course"). It ends
+    the route: nothing is flown after it but `others`, which branch no
+    further.
+    """
+
+    fix: NavaidRef | FixRef
+    sectors: tuple[HeadingSector, ...]
+    radials: bool
+    others: tuple[BranchLeg, ...]
+    turn: Turn | None = None
+
+
+Leg = BranchLeg | SectorBranch
 
 
 @dataclasses.dataclass(frozen=True)

@@ -39,6 +39,7 @@ from odp_kml.procedure import (
     Radial,
     RunwayGroup,
     RunwayHeading,
+    SectorBranch,
     SpeedRestriction,
     StraightAhead,
     Thence,
@@ -1103,6 +1104,36 @@ def test_crossing_is_labelled_at_the_fix_the_route_reached(route):
     with pytest.raises(Degenerate) as raised:
         draw(resolved(group(crossing), points=points))
     assert raised.value.signature == "crossing off the route"
+
+
+def test_sector_branch_fans_out_along_the_navaids_radials():
+    """TPH, 10 NM north, declines 10° east: departures on R-180 CW R-360
+    (190° clockwise to 010° true, the west) climb on course, straight out
+    from it whatever course arrives there; all others hold at TPH."""
+    tph = NavaidRef("TPH")
+    hold = ClimbInHold(tph, HoldSpec(None, Turn.RIGHT, 260), feet(9000))
+    sector = HeadingSector(180, 360, clockwise=True)
+    branch = SectorBranch(tph, (sector,), True, (hold,))
+    points = (point("TPH", 0.0, 10.0, 10.0),)
+
+    drawing = draw(resolved(group(Direct(tph), branch), points=points))
+
+    navaid = (0.0, 10.0)
+    tips = [
+        (math.sin(math.radians(course)), 10.0 + math.cos(math.radians(course)))
+        for course in (190.0, 10.0)
+    ]
+    edges = [[xy(p) for p in line.points] for line in wedge_limits(drawing)]
+    assert edges == [[pytest.approx(navaid), pytest.approx(tip)] for tip in tips]
+    dashes = [xy(p) for line in polylines(drawing, Style.RADIAL) for p in line.points]
+    assert all(distance(v, navaid) == pytest.approx(1.0) for v in dashes)
+    off_west = [math.degrees(math.atan2(x, y - 10.0)) - 280.0 for x, y in dashes]
+    assert all(abs((off + 180) % 360 - 180) <= 90.0 + 1e-3 for off in off_west)
+    assert "TPH R-180 CW R-360" in [lbl.text for lbl in labels(drawing)]
+    assert xy(polylines(drawing, Style.HOLD)[0].points[0]) == pytest.approx(navaid)
+    with pytest.raises(Degenerate) as raised:
+        draw(resolved(group(ClimbHeading(0, feet(9000)), branch), points=points))
+    assert raised.value.signature == "sector branch away from its fix"
 
 
 @pytest.mark.parametrize("altitude", [5500, 6300])

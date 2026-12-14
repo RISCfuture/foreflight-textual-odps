@@ -23,6 +23,7 @@ from .procedure import (
     HoldSpec,
     NavaidRef,
     Radial,
+    SectorBranch,
     SpeedRestriction,
     Turn,
     Until,
@@ -110,6 +111,35 @@ def _sector_phrase(sector: HeadingSector) -> str:
     return (
         f"{sector.start:03d}° {'CW' if sector.clockwise else 'CCW'} {sector.end:03d}°"
     )
+
+
+def sector_branch_phrases(leg: SectorBranch) -> tuple[str, ...]:
+    """The courses a sector branch climbs on course in, as printed, with
+    the fix and any turn onto the course, in the pieces a label may break
+    between: ``("MZB R-180 CW R-360",)``, ``("LT BTG R-160 CW R-329",)``,
+    ``("MENDO hdg 230° CW 150°",)`` or ``("PDZ R-091 CW R-140", "and R-231
+    CW R-280")``."""
+    turn = f"{leg.turn}T " if leg.turn else ""
+    phrase = _radial_sector_phrase if leg.radials else _heading_sector_phrase
+    first, *others = map(phrase, leg.sectors)
+    return (f"{turn}{leg.fix.ident} {first}", *(f"and {other}" for other in others))
+
+
+def _radial_sector_phrase(sector: HeadingSector) -> str:
+    """e.g. ``R-180 CW R-360``."""
+    sense = "CW" if sector.clockwise else "CCW"
+    return f"{radial_label(sector.start)} {sense} {radial_label(sector.end)}"
+
+
+def _heading_sector_phrase(sector: HeadingSector) -> str:
+    """e.g. ``hdg 230° CW 150°``."""
+    return f"hdg {_sector_phrase(sector)}"
+
+
+def sector_branch_lines(phrases: tuple[str, ...]) -> list[str]:
+    """The labels for a sector branch, top to bottom: its `phrases`, filling
+    as few lines as show whole in ForeFlight."""
+    return _wrapped(phrases)
 
 
 def heading_range_lines(

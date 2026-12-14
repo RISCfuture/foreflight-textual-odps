@@ -66,6 +66,9 @@ class Wedge:
     onto it and altitude to climb to in it, and `phrases` are the pieces of
     `printed` a label may break between. `course` is the true course flown
     into the apex and `turn` any published turn onto the range ("L", "R").
+    A sector branch's wedge (`from_fix`) fans out from the fix the route
+    has reached, its edges running straight out along the sectors' limits
+    from the apex, and its label names the fix rather than the runways.
     """
 
     runways: tuple[str, ...]
@@ -76,6 +79,7 @@ class Wedge:
     group: tuple[str, ...] = ()
     course: float = 0.0
     turn: str | None = None
+    from_fix: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

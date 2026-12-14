@@ -37,6 +37,7 @@ from .procedure import (
     ProceedOnCourse,
     Radial,
     RunwayHeading,
+    SectorBranch,
     SpeedRestriction,
     StraightAhead,
     Thence,
@@ -141,6 +142,8 @@ class LegParser(TokenStream):
         """
         self._last_fix = end_fix(legs[-1]) if legs else None
         while True:
+            if legs and isinstance(legs[-1], SectorBranch):
+                return tuple(legs)
             if self._peek_before() or (self._peek(",") and self._peek_before_at(1)):
                 self._accept(",")
                 self._append(legs, self._before())
@@ -322,6 +325,8 @@ class LegParser(TokenStream):
         fly-heading := "fly" heading-leg: "fly heading 248° and MTJ VOR/DME
         R-297 to BRICK/MTJ 23.44 DME".
         """
+        if self._peek_sector_branch():
+            return self._sector_branch()
         if self._peek_climbing_heading():
             self._expect("climbing")
             return self._climb_route()
@@ -434,7 +439,11 @@ class LegParser(TokenStream):
         Continue climb in RSK VORTAC holding pattern ..."."""
         return (
             self._follows_period()
-            and (self._peek_any_of(CONTINUATION_WORDS) or self._peek_if_required())
+            and (
+                self._peek_any_of(CONTINUATION_WORDS)
+                or self._peek_if_required()
+                or self._peek_sector_branch()
+            )
             and not self._peek(*VISUAL_CLIMB[1:])
         )
 
@@ -454,6 +463,9 @@ class LegParser(TokenStream):
         if ends_on_course(legs):
             self._index = start
             raise self._error("leg after proceeding on course")
+        if legs and isinstance(legs[-1], SectorBranch):
+            self._index = start
+            raise self._error("leg after a sector branch")
         return leg
 
     def _peek_if_required(self) -> bool:
@@ -1056,15 +1068,19 @@ class LegParser(TokenStream):
         """sector := nnn ["°"] ("CW" | "clockwise" | "CCW" | "counter clockwise")
         ["to"] ["heading" | "hdg"] nnn ["°"]"""
         start = self._compass_heading()
-        if self._accept_any("cw", "clockwise"):
-            clockwise = True
-        elif self._accept("ccw") or self._accept("counter", "clockwise"):
-            clockwise = False
-        else:
-            raise self._unmatched()
+        clockwise = self._clockwise()
         self._accept("to")
         self._accept_any("heading", "hdg")
         return HeadingSector(start, self._compass_heading(), clockwise)
+
+    def _clockwise(self) -> bool:
+        """sense := "CW" | "clockwise" | "CCW" | "counter clockwise"; whether
+        it is clockwise."""
+        if self._accept_any("cw", "clockwise"):
+            return True
+        if self._accept("ccw") or self._accept("counter", "clockwise"):
+            return False
+        raise self._unmatched()
 
     def _peek_minimum_climb(self) -> bool:
         return any(self._peek(*words) for words in MINIMUM_CLIMB)
@@ -1499,6 +1515,141 @@ class LegParser(TokenStream):
         nm = self._number()
         self._expect("dme")
         return Dme(navaid, nm)
+
+    # --- Sector branches ---------------------------------------------------
+
+    def _peek_sector_branch(self) -> bool:
+        lead = int(self._peek("all"))
+        return self._peek("aircraft", "departing", offset=lead) or self._peek(
+            "departures", "via"
+        )
+
+    def _sector_branch(self) -> SectorBranch:
+        """sector-branch := branch-lead fix-sectors [","] on-course
+        ("." | ";" | ",") other-branch
+
+        on-course := "climb on course" | "climbing" turn-word "turn on course"
+
+        "Aircraft departing MZB VORTAC R-180 CW R-360 climb on course. All
+        others climb in MZB VORTAC holding pattern ...": the sectors are of
+        the fix the route has just reached, and no sector climbs to an
+        altitude of its own. A lead whose sectors do not read is unmatched
+        from its first word.
+        """
+        reached, start = self._last_fix, self._index
+        try:
+            fix, sectors, radials = self._fix_sectors()
+        except ParseError:
+            self._index = start
+            raise self._unmatched() from None
+        if reached is None or not _same_facility(reached, fix):
+            self._index = start
+            raise self._error("sector branch at a fix not just reached")
+        self._accept(",")
+        turn = self._on_course_turn()
+        self._expect_any(".", ";", ",")
+        self._last_fix = fix
+        others = self._other_branch(fix, sectors, radials)
+        return SectorBranch(fix, sectors, radials, others, turn)
+
+    def _fix_sectors(
+        self,
+    ) -> tuple[NavaidRef | FixRef, tuple[HeadingSector, ...], bool]:
+        """fix-sectors := branch-lead target (("heading" | "hdg") sector
+        | radial-sector ("and" radial-sector)*)
+
+        branch-lead := ["all"] "aircraft departing" ["on"] | "departures via"
+
+        Returns the fix, its sectors, and whether they are radials.
+        """
+        if not self._accept("departures", "via"):
+            self._accept("all")
+            self._expect("aircraft", "departing")
+            self._accept("on")
+        fix = self._target()
+        if self._accept_any("heading", "hdg"):
+            return fix, (self._sector(),), False
+        if not isinstance(fix, NavaidRef):
+            raise self._error("radial of a fix")
+        sectors = [self._radial_sector()]
+        while self._accept("and"):
+            sectors.append(self._radial_sector())
+        return fix, tuple(sectors), True
+
+    def _radial_sector(self) -> HeadingSector:
+        """radial-sector := "R-nnn" sense ["to"] "R-nnn", e.g. "R-240 CW to
+        R-080"."""
+        start = self._compass_radial()
+        clockwise = self._clockwise()
+        self._accept("to")
+        return HeadingSector(start, self._compass_radial(), clockwise)
+
+    def _compass_radial(self) -> int:
+        radial = self._radial()
+        if radial > MAX_HEADING:
+            self._index -= 1
+            raise self._unmatched()
+        return radial
+
+    def _on_course_turn(self) -> Turn | None:
+        """The turn printed onto the course, if any."""
+        if self._accept("climb", "on", "course"):
+            return None
+        self._expect("climbing")
+        direction = self._turn_direction()
+        if direction is None:
+            raise self._unmatched()
+        self._expect("on", "course")
+        return direction
+
+    def _other_branch(
+        self,
+        fix: NavaidRef | FixRef,
+        sectors: tuple[HeadingSector, ...],
+        radials: bool,
+    ) -> tuple[Leg, ...]:
+        """other-branch := ("all others" | "all other aircraft") [","] legs
+        | fix-sectors legs, naming that fix and exactly the courses `sectors`
+        leave out: "Departures via GUP R-190 CW R-242 climb on course.
+        Departures via GUP R-243 CW R-189 climb in GUP holding pattern ...".
+
+        The legs are flown from the fix and end the sentence, which names no
+        sector of its own: "to cross PDZ VORTAC at or above: R-141 CW R-230
+        4000, ..." climbs to an altitude by sector.
+        """
+        if self._accept("all", "others") or self._accept("all", "other", "aircraft"):
+            self._accept(",")
+        else:
+            start = self._index
+            other, named, named_radials = self._fix_sectors()
+            if (
+                not _same_facility(other, fix)
+                or named_radials != radials
+                or _headings(*named) != _ALL_HEADINGS - _headings(*sectors)
+            ):
+                self._index = start
+                raise self._error("other branch not the sectors' complement")
+        if (sector := self._next_radial_sector()) is not None:
+            self._index = sector
+            raise self._error("altitude by sector")
+        legs = self._legs([self._leg()])
+        if not self._follows_period() or any(
+            isinstance(leg, Thence | SectorBranch) for leg in legs
+        ):
+            raise self._error("other branch not ending its sentence")
+        return legs
+
+    def _next_radial_sector(self) -> int | None:
+        """The index of the first radial sector ("R-141 CW R-230") before the
+        end of the sentence, if any."""
+        offset = 0
+        while (token := self._token(offset)) is not None and token.text != ".":
+            if re.fullmatch(r"R-\d+", token.text) and self._peek_any_of(
+                _SENSES, offset + 1
+            ):
+                return self._index + offset
+            offset += 1
+        return None
 
     # --- Holding -----------------------------------------------------------
 

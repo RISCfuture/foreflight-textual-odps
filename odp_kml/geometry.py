@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from .geo import LocalPlane, distance_nm, heading_to_unit, magnetic_to_true
 from .labels import (
     dme_label,
+    fits,
     format_altitude,
     heading_label,
     heading_phrase,
@@ -26,6 +27,8 @@ from .labels import (
     navaid_radial_label,
     radial_phrase,
     runway_tag,
+    sector_branch_lines,
+    sector_branch_phrases,
     speed_label,
     turn_phrase,
     vcoa_label,
@@ -63,6 +66,7 @@ from .procedure import (
     Radial,
     RunwayGroup,
     RunwayHeading,
+    SectorBranch,
     SpeedRestriction,
     StraightAhead,
     Thence,
@@ -777,6 +781,8 @@ def _draw_leg(pen: _Pen, leg: Leg, direction: Turn | None) -> None:
             _proceed_on_course(pen, leg)
         case CrossAt():
             _cross_at(pen, leg)
+        case SectorBranch():
+            _sector_branch(pen, leg)
         case Thence():
             pass
         case _:
@@ -884,6 +890,60 @@ def _heading_range(pen: _Pen, leg: HeadingRange, direction: Turn | None) -> None
     ctx.wedges.append(wedge)
 
 
+def _sector_branch(pen: _Pen, leg: SectorBranch) -> None:
+    """The courses that climb on course as a wedge fanning out from the fix
+    along them, for `lay_out_wedges` to draw once the airport's other
+    shapes are known, then the other branch flown on from the fix.
+
+    The route has reached the fix where it ends at it, or abeam it within
+    `ON_RADIAL_TOLERANCE_NM`, where a radial flown to the fix ends, and a
+    straight line then joins it to the fix. Both branches set out from the
+    fix itself, on the course the route arrived on.
+
+    Radials take the navaid's own declination, headings the airport's
+    variation. A label that would not show whole is refused rather than
+    shown in part.
+    """
+    ctx = pen.ctx
+    fix = ctx.xy(leg.fix.ident)
+    along, across = along_across(sub(fix, pen.at), pen.course)
+    if abs(along) > ARRIVAL_TOLERANCE_NM or abs(across) > ON_RADIAL_TOLERANCE_NM:
+        away = distance(pen.at, fix)
+        raise Degenerate(
+            "sector branch away from its fix", f"{leg.fix.ident} {away:.2f} NM away"
+        )
+    if distance(pen.at, fix) > ARRIVAL_TOLERANCE_NM:
+        ctx.polyline(f"{pen.name}: to {leg.fix.ident}", Style.ROUTE, [pen.at, fix])
+    pen.at = fix
+    phrases = sector_branch_phrases(leg)
+    if not all(map(fits, phrases)):
+        raise Degenerate("sector branch label too long", " ".join(phrases))
+    sectors = tuple(
+        (_sector_start_true(ctx, leg, sector), _sector_sweep(sector))
+        for sector in leg.sectors
+    )
+    printed = " ".join(phrases)
+    wedge = Wedge(
+        pen.runways,
+        ctx.plane.to_latlon(*fix),
+        sectors,
+        printed,
+        phrases,
+        pen.group,
+        from_fix=True,
+    )
+    ctx.wedges.append(wedge)
+    _draw_legs(pen, leg.others)
+
+
+def _sector_start_true(
+    ctx: _Context, leg: SectorBranch, sector: HeadingSector
+) -> float:
+    if leg.radials:
+        return magnetic_to_true(sector.start, ctx.declination(leg.fix.ident))
+    return ctx.heading_true(sector.start)
+
+
 def _sector_sweep(sector: HeadingSector) -> float:
     """Signed degrees (positive clockwise) from the sector's start to its end;
     a sector whose ends coincide is refused rather than read as a full circle."""
@@ -916,7 +976,7 @@ def _joins(wedge: Wedge, group: list[Wedge]) -> bool:
     turn-start point within `SHARED_WEDGE_NM` of each of theirs, with all
     their runways still fitting one label."""
     runways = _runways_of([*group, wedge])
-    return runway_tag(runways) is not None and all(
+    return (wedge.from_fix or runway_tag(runways) is not None) and all(
         (other.sectors, other.printed) == (wedge.sectors, wedge.printed)
         and distance_nm(other.apex, wedge.apex) <= SHARED_WEDGE_NM
         for other in group
@@ -969,7 +1029,10 @@ class _Fan:
         return _runways_of(self.wedges)
 
     def texts(self) -> list[str]:
-        """The labels, top to bottom: the runways, then the range as printed."""
+        """The labels, top to bottom: the runways, then the range as printed;
+        a sector branch's, the sectors with their fix."""
+        if self.wedges[0].from_fix:
+            return sector_branch_lines(self.wedges[0].phrases)
         return heading_range_lines(self.runways, self.wedges[0].phrases)
 
     def polylines(self, plane: LocalPlane, step: float) -> list[Polyline]:
@@ -1004,7 +1067,10 @@ class _Fan:
         """The aircraft's turn from the apex onto `heading`, flown like every
         other turn in the drawing: the published way; else the one way that
         keeps every heading passed through inside the sectors, as when the
-        course flown in already lies inside them; else the shorter."""
+        course flown in already lies inside them; else the shorter. A sector
+        branch's edges leave the apex straight, with no turn."""
+        if self.wedges[0].from_fix:
+            return [self.apex]
         direction = self.turn or self._turn_within(heading)
         delta = _signed_turn(self.course, heading, direction)
         return _turn_arc(self.apex, self.course, delta, self.turn_radius, step)
