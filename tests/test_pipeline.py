@@ -203,6 +203,34 @@ class TestDrawings:
         full = process_block(tph_block(), fixture_nasr(), options).drawing
         assert set(full.shapes) < set(outcome.drawing.shapes)
 
+    def test_runways_of_one_header_are_drawn_beside_one_nasr_lacks(self):
+        options = BuildOptions(cycle=CYCLE, cache_dir=Path("unused"))
+        block = with_procedure(
+            tph_block(), "Rwys 15, 18, 33, climb runway heading to 6000 before turning."
+        )
+
+        outcome = process_block(block, fixture_nasr(), options)
+
+        assert [finding.detail.split(":")[0] for finding in outcome.findings] == [
+            "RWY 18"
+        ]
+        lines = {s.name for s in outcome.drawing.shapes if isinstance(s, Polyline)}
+        assert {name.split(":")[0] for name in lines} == {"RWY 15", "RWY 33"}
+        assert "RWY 18" in label_texts(outcome.drawing)
+
+    def test_runways_of_one_header_entering_the_tail_differently_are_not_drawn(self):
+        options = BuildOptions(cycle=CYCLE, cache_dir=Path("unused"))
+        block = with_procedure(
+            tph_block(),
+            "Rwys 15, 33, climb runway heading to 7000, thence...\n...on TONOPAH "
+            "(TPH) VORTAC R-150 to 9000 before proceeding on course.",
+        )
+
+        outcome = process_block(block, fixture_nasr(), options)
+
+        assert outcome.drawing is None
+        assert len(outcome.findings) == 1
+
     def test_airport_whose_procedure_draws_nowhere_is_marked_not_shown(self):
         unknown = dataclasses.replace(
             tph_block(), text=tph_block().text.replace("(TPH) VORTAC", "(ZZZ) VORTAC")

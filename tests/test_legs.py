@@ -426,6 +426,38 @@ def test_heading_range_may_leave_out_between():
     )
 
 
+@pytest.mark.parametrize(
+    "then",
+    [
+        "then on a heading between 030° CW to 100° from DER",
+        (
+            "then proceed on a heading between 030° CW to 100° from DER to avoid "
+            "R-7105 and unmarked tethered balloon up to 15000 MSL"
+        ),
+    ],
+    ids=["no verb", "avoiding a restricted area"],
+)
+def test_heading_range_after_a_climb(then):
+    (group,) = legs_of(f"Rwy 11, climb on heading 104° to 9600, {then}.")
+
+    assert group.legs == (
+        ClimbHeading(104, to(9600)),
+        HeadingRange((HeadingSector(30, 100, clockwise=True),)),
+    )
+
+
+def test_speed_limit_in_a_hold_limits_the_hold_alone():
+    (group,) = legs_of(
+        "Rwy 17, climb direct SEA VORTAC. Continue climb in SEA VORTAC holding "
+        "pattern (hold north, right turn, 168° inbound) to 9000. Do not exceed 175 "
+        "KIAS when climb-in-hold."
+    )
+
+    direct, hold = group.legs
+    assert direct.speed is None
+    assert hold.speed == SpeedRestriction(175, "when climb-in-hold")
+
+
 def test_heading_may_be_flown_from_der():
     text = (
         "Rwy 20, climb on heading 185° from DER to 11000 before proceeding on course."
@@ -1039,7 +1071,7 @@ def test_visual_climb_crossing_a_navaid_reads_on_past_the_crossing():
         Radial(
             bqz,
             172,
-            None,
+            True,
             until=Dme(bqz, 11.35, FixRef("SBURG")),
             altitude=to(14000),
         ),

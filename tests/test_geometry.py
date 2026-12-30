@@ -657,6 +657,18 @@ def test_hold_racetrack_extends_two_radii_to_the_turning_side(turns, side):
     assert any(lbl.text.startswith("Hold ") for lbl in labels(drawing))
 
 
+def test_speed_limit_on_a_hold_is_labelled_once_beside_it():
+    hold = HoldSpec(None, Turn.RIGHT, 360 - int(VARIATION))
+    speed = SpeedRestriction(175, "when climb-in-hold")
+    leg = ClimbInHold(NavaidRef("TPH"), hold, feet(9000), speed)
+
+    drawing = draw(resolved(group(leg), points=(point("TPH", 0.0, 6.0, VARIATION),)))
+
+    (limit,) = [label for label in labels(drawing) if "KIAS" in label.text]
+    assert limit.text == "≤175 KIAS"
+    assert xy(limit.at)[0] > 2 * R
+
+
 def test_hold_falls_back_to_the_published_hold_else_is_degenerate():
     leg = ClimbInHold(FixRef("TPH"), None)
     tph = point("TPH", 0.0, 6.0)
@@ -702,6 +714,53 @@ def test_vcoa_then_a_compass_direction_leaves_the_circle_that_way():
 
     assert vertices[0] == pytest.approx((0.0, -2.0), abs=1e-6)
     assert vertices[-1] == pytest.approx((0.0, -3.0), abs=1e-6)
+
+
+def vcoa_joining_a_radial(abeam_nm=0.4, heading=5, outbound=False, turn=None):
+    """A visual climb over the airport going on along the R-180 of a VOR 30 NM
+    north, which passes `abeam_nm` east of the airport."""
+    vor = NavaidRef("VOR")
+    until = feet(9000) if outbound else AtFix(vor)
+    leg = HeadingAndRadial(magnetic(heading), vor, 180, outbound, until)
+    then = leg if turn is None else ClimbingTurn(turn, leg)
+    return resolved(
+        vcoa=(VcoaGroup((), None, 7000, (then,)),),
+        points=(point("VOR", abeam_nm, 30.0),),
+    )
+
+
+def test_vcoa_heading_nearly_along_a_radial_joins_it():
+    vertices = route_vertices(draw(vcoa_joining_a_radial()))
+
+    assert vertices[-1] == pytest.approx((0.4, 30.0), abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "unclear",
+    [
+        {"abeam_nm": 0.6},
+        {"heading": 180, "outbound": True},
+        {"turn": Turn.RIGHT},
+    ],
+    ids=["off the radial", "away from the navaid", "printed turn"],
+)
+def test_vcoa_heading_nearly_along_a_radial_is_otherwise_refused(unclear):
+    with pytest.raises(Degenerate) as raised:
+        draw(vcoa_joining_a_radial(**unclear))
+
+    assert raised.value.signature == "radial colinear"
+
+
+def test_vcoa_holding_at_the_fix_it_crosses_flies_nowhere_first():
+    vor = NavaidRef("VOR")
+    hold = ClimbInHold(vor, HoldSpec(None, Turn.RIGHT, 360), feet(9000))
+    vcoa = VcoaGroup((), vor, 7000, (hold,))
+
+    drawing = draw(resolved(vcoa=(vcoa,), points=(point("VOR", 3.0, 4.0),)))
+
+    assert route_vertices(drawing) == []
+    (racetrack, *_) = polylines(drawing, Style.HOLD)
+    assert xy(racetrack.points[0]) == pytest.approx((3.0, 4.0), abs=1e-6)
 
 
 def test_vcoa_circle_surrounds_the_airport():
@@ -1039,6 +1098,26 @@ def test_only_proceed_on_course_may_follow_a_heading_range():
         draw(resolved(group(HeadingRange((sector,)), after)))
 
     assert raised.value.signature == "leg after a heading range"
+
+
+BEHIND = HeadingRange((HeadingSector(magnetic(146), magnetic(176), clockwise=True),))
+CLIMB_NORTH = ClimbHeading(magnetic(0), feet(7000))
+
+
+@pytest.mark.parametrize(
+    "procedure",
+    [
+        resolved(group(CLIMB_NORTH, BEHIND)),
+        resolved(group(CLIMB_NORTH, Thence()), shared_tail=(BEHIND,)),
+    ],
+    ids=["runway's own leg", "shared tail"],
+)
+def test_heading_range_behind_the_leg_before_it_needs_a_printed_turn(procedure):
+    draw(resolved(group(CLIMB_NORTH, ClimbingTurn(Turn.RIGHT, BEHIND))))
+    with pytest.raises(Degenerate) as raised:
+        draw(procedure)
+
+    assert raised.value.signature == "heading range without a turn"
 
 
 def test_minimum_climb_on_the_headings_a_range_leaves_out_draws_nothing():

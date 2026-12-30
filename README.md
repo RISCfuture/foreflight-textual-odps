@@ -84,7 +84,11 @@ with certainty:
   next when nothing else ends it ("to intercept FRA VORTAC R-230. Cross FRA
   VORTAC at or above 6000"), or a speed limit on it ending established on
   it ("until established direct RIW VOR", or, on a visual climb flying it,
-  "until established on VXV R-336 southeast bound").
+  "until established on VXV R-336 southeast bound"). A visual climb's route
+  on a heading toward the navaid that nearly parallels its radial ("cross
+  Sandpoint airport at or above 5000, then on heading 184° and COE R-360")
+  joins the radial only when the point it crosses is on it and no turn is
+  printed.
 - Magnetic bearings and courses from or to a navaid ("climb on bearing
   054° from ADK NDB/DME to 4400", "via 281° bearing to ILI NDB", "heading
   147° and on 162° course to HLE NDB"), flown as its radial outbound or
@@ -167,23 +171,30 @@ with certainty:
   heading between 064° CW to 109°"). A restriction to turning one way
   ("Right turn to departure heading only") is read only when every
   heading of the range lies on that side of the runway's heading, and
-  changes nothing drawn.
+  changes nothing drawn; so does the airspace a range is printed to avoid
+  ("... from DER to avoid R-2916 and unmarked tethered balloon up to 14000
+  MSL"). A range that follows another leg ("climb on heading 284° to 8000,
+  then on a heading between 070° CW to 100°") is not drawn when every
+  heading in it is over 90° off the aircraft's course and no turn is
+  printed, since either way round could be meant.
 - A branch at the fix a route has just reached, by the course departing
   it ("aircraft departing MZB VORTAC R-180 CW R-360 climb on course. All
   others climb in MZB VORTAC holding pattern ..."), as a fan from that
-  fix whose edges run straight out along the limiting radials, or
-  headings ("aircraft departing MENDO INT heading 230° CW 150°"), beside
-  the route all others fly on from the fix. The fan is labelled with the
-  fix and the sectors as printed, and any turn onto the course
-  (`MZB R-180 CW R-360`, `LT BTG R-160 CW R-329`). The other branch may
-  instead name exactly the courses the sectors leave out ("Departures via
-  GUP R-243 CW R-189 climb in GUP holding pattern ..."). A branch is not
-  drawn when the route has not reached its fix (one from the runway: "Rwy
-  3, turn right, aircraft departing FLG VOR/DME R-160 CW R-175 ..."), for
+  fix whose edges run straight out along the limiting radials ("on
+  radials 161° CW 336°" names them too), or headings ("aircraft
+  departing MENDO INT heading 230° CW 150°"), beside the route all
+  others fly on from the fix. The fan is labelled with the fix and the
+  sectors as printed, and any turn onto the course (`MZB R-180 CW
+  R-360`, `LT BTG R-160 CW R-329`). The other branch may instead name
+  exactly the courses the sectors leave out ("Departures via GUP R-243
+  CW R-189 climb in GUP holding pattern ..."). A branch is not drawn
+  when the route has not reached its fix (one from the runway: "Rwy 3,
+  turn right, aircraft departing FLG VOR/DME R-160 CW R-175 ..."), for
   sectors of another navaid or an airway ("aircraft departing NIKOL on
-  V244 ..."), when a sector climbs to an altitude of its own, nor when the
-  other branch does ("to cross PDZ VORTAC at or above: R-141 CW R-230
-  4000, ..."), nor when a sentence after it goes on flying a route.
+  V244 ..."), when a sector climbs to an altitude of its own, nor when
+  the other branch does ("to cross PDZ VORTAC at or above: R-141 CW
+  R-230 4000, ..."), nor when a sentence after it goes on flying a
+  route.
 - VCOA (visual climb over airport) circles, around the airport or the fix
   or navaid the climb crosses ("cross CVO VOR/DME at or above 3500"),
   including airports whose only procedure is a VCOA and visual climbs
@@ -203,6 +214,10 @@ with certainty:
   A visual climb that goes on "thence..." flies the shared tail after
   it, entering where the runways' routes do; the VCOA section may write
   that tail out itself ("thence...⏎...on RZS R-185 to GOLET INT").
+  A sentence after a visual climb written into a runway's route
+  ("... Continue climb in DTA VORTAC holding pattern ...") goes on with the
+  visual climb when the runway's own route already ends with that same leg
+  and both reach the fix it is flown from; any other is not read.
   A published crossing direction joins the label where it still fits in
   ForeFlight's 22 characters (`VCOA (≥8200' SE bound)`), and a speed limit
   on the visual climb is labelled below the circle. The label stands at
@@ -213,16 +228,22 @@ with certainty:
   `≤7000'` for "at or below," and `at 7000'` for a mandatory altitude;
   holds read `Hold 246° RT ≥9300'` (inbound course, turns, altitude),
   or `Hold 246° RT ≥MEA/MCA` when the text gives an en-route minimum
-  rather than a figure (`≥4000/MEA` for "at or above 4000 or MEA").
+  rather than a figure (`≥4000/MEA` for "at or above 4000 or MEA"). A
+  hold printed without its pattern takes the one the text prints at that
+  fix elsewhere, if all the text is read and it prints only one, else
+  NASR's.
   With `--label-style fms` they take the FMS form: `A` and `B` suffixes,
   and plain digits for "climb to" and "at."
-- Labels for everything a pilot programs: headings (`hdg 120°`),
-  radials with their navaid (`SAU R-035`), DME terminators (`BAM 10 DME`),
-  and speed limits (`≤200 KIAS until 9000'`, or just `≤200 KIAS` when the
+- Labels for everything a pilot programs: headings (`hdg 120°`), radials
+  with their navaid (`SAU R-035`), DME terminators (`BAM 10 DME`), and
+  speed limits (`≤200 KIAS until 9000'`, or just `≤200 KIAS` when the
   limit ends anywhere but at an altitude; "do not exceed 210 KIAS" and
   "maintain 210 KIAS" read alike, and either may end at a turn's
-  completion). Fixes aren't labelled because ForeFlight's own chart names
-  them. Leg lengths aren't labelled.
+  completion). One on a hold ("Do not exceed 175 KIAS when
+  climb-in-hold") stands beside the hold, and one "until crossing Ona
+  Airpark on course" after a visual climb over that airport is the
+  visual climb's. Fixes aren't labelled because ForeFlight's own chart
+  names them. Leg lengths aren't labelled.
 - Each airport's lines take one of six colors, chosen so that no two
   airports within 40 NM share a color. Where an airport draws routes for
   more than one runway group, each group's lines take their own shade of
@@ -268,9 +289,9 @@ for all, so that route is drawn with it and the others, which it may
 limit too, are not.
 
 Some sentences change no route: they say when, or for which aircraft, a
-departure may be flown, or what to heed while flying it. A closed list of
-them is read, each as a whole sentence, for the runways of the header it
-is written under (or, on a line of its own or in the shared tail, for
+departure may be flown, or what to heed while flying it. A closed list
+of them is read, each as a whole sentence, for the runways of the header
+it is written under (or, on a line of its own or in the shared tail, for
 every departure), and withholds nothing: "departure NA at night" or "NA
 when R-5311 active" straight after a runway header, which leaves the
 route or visual climb after it drawn and never takes the runway as given
@@ -279,9 +300,10 @@ for TACAN-only equipped aircraft."; "Pilots shall notify … prior to
 flying this departure procedure."; "CAUTION: Uncontrolled airspace below
 700 AGL within 4 NM of … airport."; "VCOA NA at night."; and, straight
 after a visual climb over the airport, "Remain within 3 NM of … during
-climb in visual conditions." A condition that decides which route is
-flown ("When tethered balloon … is flying:") is not on the list, nor is
-"Departures authorized for military rotorcraft only."
+climb in visual conditions."; and "NOTE: Aircrews must notify ATC prior
+to executing this VCOA procedure." A condition that decides which route
+is flown ("When tethered balloon … is flying:") is not on the list, nor
+is "Departures authorized for military rotorcraft only."
 
 Anything less certain is never drawn; it becomes a `Finding` instead,
 listed in `report.md` on the release for that cycle and filed as a
@@ -293,17 +315,20 @@ and a signature that reaches a second airport moves out into its own
 issue. Coverage improves cycle by cycle as those findings get fixed.
 
 Certainty is judged one runway route at a time: each runway's route,
-together with the shared tail it continues into, and each VCOA. When some
-of an airport's routes are certain and others are not, the certain ones
-are drawn and a label near the airport names the rest (`ODP NOT SHOWN`
-over `RWY 17L/17R, VCOA`), so a missing line is never read as a runway
-without an ODP. The parts are packed into lines ForeFlight shows whole,
-and the label stands within 2 NM of the airport where it is least
-cluttered by the airport's lines, labels and name. An airport whose ODP
-text draws nothing at all gets the label alone (`ODP NOT SHOWN`), in the
-first palette color, so its empty map is never read as an airport
-without an ODP. A route is never drawn in part, and the report
-counts airports drawn in part separately.
+together with the shared tail it continues into, and each VCOA. Runways
+printed under one header are judged together; when that fails, those
+that fail on their own are left out, and the rest are drawn if they
+still agree with one another. When some of an airport's routes are
+certain and others are not, the certain ones are drawn and a label near
+the airport names the rest (`ODP NOT SHOWN` over `RWY 17L/17R, VCOA`),
+so a missing line is never read as a runway without an ODP. The parts
+are packed into lines ForeFlight shows whole, and the label stands
+within 2 NM of the airport where it is least cluttered by the airport's
+lines, labels and name. An airport whose ODP text draws nothing at all
+gets the label alone (`ODP NOT SHOWN`), in the first palette color, so
+its empty map is never read as an airport without an ODP. A route is
+never drawn in part, and the report counts airports drawn in part
+separately.
 
 This pack is an educational aid, not a tool for navigation. The published
 FAA text and charts govern; always fly from those, not from this layer.

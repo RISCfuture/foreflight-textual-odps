@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from .legs import (
     CONTINUATION_WORDS,
@@ -37,6 +37,7 @@ from .procedure import (
     AtFix,
     ClimbHeading,
     ClimbingTurn,
+    ClimbInHold,
     CrossAt,
     Dme,
     FixRef,
@@ -44,6 +45,7 @@ from .procedure import (
     HeadingAndRadial,
     HeadingRange,
     HeadingSector,
+    HoldSpec,
     Leg,
     NavaidRef,
     Procedure,
@@ -123,7 +125,7 @@ def _parse_departure_procedure(
         vcoa=vcoa,
         advisories=tuple(parser.advisories),
     )
-    return _carry_radial_senses(procedure), [*parser.unparsed, *refused]
+    return _carried_through(procedure, [*parser.unparsed, *refused])
 
 
 def _vcoa_with_minimums(
@@ -224,7 +226,7 @@ def _both_sections(
         vcoa=procedure.vcoa + added,
         advisories=procedure.advisories + advisories,
     )
-    return _carry_radial_senses(procedure), [*unparsed, *refused]
+    return _carried_through(procedure, [*unparsed, *refused])
 
 
 def _open_runway_vcoa(
@@ -301,6 +303,59 @@ def _departure_procedure(
     if sections.vcoa is None:
         raise ParseError("no departure procedure section")
     return Procedure(airport, sections.amendment, (), None, vcoa=()), []
+
+
+def _end_at_one_fix(*routes: tuple[Leg, ...]) -> bool:
+    ends = [end_fix(legs[-1]) if legs else None for legs in routes]
+    return None not in ends and len({fix.ident for fix in ends}) == 1
+
+
+def _carried_through(
+    procedure: Procedure, unparsed: Sequence[Unparsed]
+) -> tuple[Procedure, list[Unparsed]]:
+    """`procedure` with what its text gives in one place carried to where it
+    leaves it out: radial senses and, when all of it is read, hold patterns."""
+    procedure = _carry_radial_senses(procedure)
+    if not unparsed:
+        procedure = _carry_hold_patterns(procedure)
+    return procedure, list(unparsed)
+
+
+def _carry_hold_patterns(procedure: Procedure) -> Procedure:
+    """Give a climb in hold printed without its pattern the one the text
+    prints at that fix elsewhere, if it prints only one there: "... in BKE
+    VOR/DME holding pattern (Hold S, right turns, 338° inbound) ..., or for
+    climb in visual conditions, cross BKE VOR/DME at or above 6900, then
+    climb-in-hold to at or above MEA/MCA for route of flight"."""
+    printed: dict[str, set[HoldSpec]] = {}
+    for leg in _climbs_in_hold(procedure):
+        if leg.hold is not None:
+            printed.setdefault(leg.fix.ident, set()).add(leg.hold)
+    patterns = {
+        ident: next(iter(holds)) for ident, holds in printed.items() if len(holds) == 1
+    }
+
+    def patterned(legs: tuple[Leg, ...]) -> tuple[Leg, ...]:
+        return tuple(
+            dataclasses.replace(leg, hold=patterns.get(leg.fix.ident))
+            if isinstance(leg, ClimbInHold) and leg.hold is None
+            else leg
+            for leg in legs
+        )
+
+    tail = procedure.shared_tail
+    return dataclasses.replace(
+        procedure,
+        runway_groups=tuple(
+            dataclasses.replace(group, legs=patterned(group.legs))
+            for group in procedure.runway_groups
+        ),
+        shared_tail=patterned(tail) if tail is not None else None,
+        vcoa=tuple(
+            dataclasses.replace(group, then=patterned(group.then))
+            for group in procedure.vcoa
+        ),
+    )
 
 
 def _carry_radial_senses(procedure: Procedure) -> Procedure:
@@ -406,14 +461,23 @@ def _named_navaids(procedure: Procedure) -> dict[str, NavaidRef]:
 
 
 def _navaid_refs(node) -> Iterator[NavaidRef]:
-    if isinstance(node, NavaidRef):
+    return _nodes(node, NavaidRef)
+
+
+def _climbs_in_hold(node) -> Iterator[ClimbInHold]:
+    return _nodes(node, ClimbInHold)
+
+
+def _nodes[T](node, kind: type[T]) -> Iterator[T]:
+    """Every node of `kind` in `node`'s tree."""
+    if isinstance(node, kind):
         yield node
     elif isinstance(node, tuple):
         for item in node:
-            yield from _navaid_refs(item)
+            yield from _nodes(item, kind)
     elif dataclasses.is_dataclass(node):
         for field in dataclasses.fields(node):
-            yield from _navaid_refs(getattr(node, field.name))
+            yield from _nodes(getattr(node, field.name), kind)
 
 
 _RUNWAY = re.compile(r"\d{1,2}[LRC]?")
@@ -433,8 +497,6 @@ _DEPARTURE_WORDS = ("departure", "departures")
 # What a header for every departure point reads: "All Rwys", "All Sea Lanes".
 _ALL_RUNWAYS = (("all", "rwys"), ("all", "runways"), ("all", "sea", "lanes"))
 _NA_REASONS = ("obstacles", "atc", "terrain", "environmental")
-# Restricted areas carry four digits ("R-5311"), radials three ("R-072").
-_RESTRICTED_AREA = re.compile(r"R-\d{4}")
 
 
 class _Parser(LegParser):
@@ -505,6 +567,7 @@ class _Parser(LegParser):
                         groups = [_continued_to_tail(group) for group in groups]
                     break
                 groups.extend(self._runway_groups())
+                self._continue_visual_climb(groups)
                 while (
                     self._peek_continuation() or self._peek_speed_sentence()
                 ) and self._may_continue(groups):
@@ -1040,6 +1103,32 @@ class _Parser(LegParser):
         groups[-1] = dataclasses.replace(last, legs=legs)
         self._withhold(groups, error, lambda runways: runways != last.runways)
 
+    def _continue_visual_climb(self, groups: list[RunwayGroup]) -> None:
+        """Fly the visual climb just read on through the sentence after it
+        when the runway's route already ends with that sentence's legs, so
+        that it can go on with the visual climb alone: "Rwy 4, ... climb in
+        DTA VORTAC holding pattern (...) ... or for climb in visual conditions
+        cross ... to DTA VORTAC. Continue climb in DTA VORTAC holding pattern
+        (...) ...". The visual climb must have reached the fix the route flies
+        those legs from. Any other sentence is left unread."""
+        if not (groups and self._peek_continuation() and self._follows_visual_climb()):
+            return
+        vcoa, start = self._inline_vcoa[-1], self._index
+        try:
+            legs = self._continuation(vcoa.then)
+        except ParseError:
+            legs = vcoa.then
+        added = legs[len(vcoa.then) :]
+        route = groups[-1]
+        if (
+            added
+            and (route.runways, route.legs[-len(added) :]) == (vcoa.runways, added)
+            and _end_at_one_fix(vcoa.then, route.legs[: -len(added)])
+        ):
+            self._inline_vcoa[-1] = dataclasses.replace(vcoa, then=legs)
+        else:
+            self._index = start
+
     def _follows_visual_climb(self) -> bool:
         return self._index == self._visual_climb_end
 
@@ -1068,6 +1157,10 @@ class _Parser(LegParser):
             end,
         )
         return " ".join(token.text for token in self._tokens[self._index : ellipsis])
+
+    def _sentence_words(self, index: int) -> list[str]:
+        """The words from token `index` to the end of its sentence."""
+        return [token.text for token in self._tokens[index : self._sentence_end(index)]]
 
     def _sentence_end(self, index: int) -> int:
         """The token just past the "." ending the sentence that holds token
@@ -1325,13 +1418,50 @@ class _Parser(LegParser):
 
     def _inline_visual_climb(self, runways: tuple[str, ...]) -> VcoaGroup:
         """inline-vcoa := "for climb in visual conditions" [":" | "," | ";"
-        | "."] ["to"] "cross" crossing [notify-atc]"""
+        | "."] ["to"] "cross" crossing [crossing-speed] [notify-atc]"""
         self._expect(*VISUAL_CLIMB)
         self._accept_any(":", ",", ";", ".")
         self._accept("to")
         self._expect("cross")
-        group = self._crossing(runways)
+        name = self._sentence_words(self._index)
+        group = self._with_crossing_speed(self._crossing(runways), name)
         self._notify_atc()
+        return group
+
+    def _with_crossing_speed(self, group: VcoaGroup, crossed: list[str]) -> VcoaGroup:
+        """crossing-speed := "Do not exceed" n "KIAS until crossing"
+        airport-name "on course" "."
+
+        A sentence after a visual climb over the airport, limiting speed until
+        the aircraft crosses the airport by the name the climb gives it, which
+        only the visual climb does: "... cross Bendigo airport at or above
+        2300 before proceeding on course. Do not exceed 180 KIAS until
+        crossing Bendigo airport on course." `crossed` is the visual climb's
+        text from that name on. Any other sentence is left unread."""
+        start = self._index
+        if (
+            group.cross is not None
+            or group.speed is not None
+            or not self._follows_period()
+            or not self._accept("do", "not", "exceed")
+        ):
+            return group
+        kias = self._integer() if self._peek_integer() else None
+        if kias is not None and self._accept("kias", "until"):
+            until = self._position()
+            limit = self._sentence_words(self._index + 1)
+            name = limit[: limit.index("on")] if "on" in limit else []
+            if (
+                self._peek("crossing")
+                and name
+                and crossed[: len(name) + 1] == [*name, "at"]
+            ):
+                self._index += len(name) + 1
+                self._expect("on", "course")
+                speed = SpeedRestriction(kias, self._slice_from(until))
+                self._expect(".")
+                return dataclasses.replace(group, speed=speed)
+        self._index = start
         return group
 
     def _runway_header(self) -> tuple[str, ...]:
@@ -1739,9 +1869,16 @@ class _Parser(LegParser):
     def _notify_pilots(self) -> bool:
         """notify-pilots := "Pilots shall notify" facility ("or" facility)*
         "prior to flying this departure procedure."
+        | "NOTE: Aircrews must notify ATC prior to executing this VCOA
+        procedure."
 
         facility := Capitalized-word+, e.g. "SAF Air Traffic Control Tower".
         """
+        if self._accept(
+            *("note", ":", "aircrews", "must", "notify", "atc", "prior", "to"),
+            *("executing", "this", "vcoa", "procedure", "."),
+        ):
+            return True
         if not self._accept("pilots", "shall", "notify"):
             return False
         self._facility()
@@ -1770,16 +1907,23 @@ class _Parser(LegParser):
         )
 
     def _remain_within(self) -> bool:
+        """The remain-within sentence after a visual climb written into the
+        departure procedure."""
+        return (
+            bool(self._inline_vcoa)
+            and self._follows_visual_climb()
+            and self._remain_within_of(self._inline_vcoa[-1])
+        )
+
+    def _remain_within_of(self, climb: VcoaGroup) -> bool:
         """remain-within := "Remain within" n "NM of" airport-name "during climb
         in visual conditions.", straight after a visual climb over the airport
         and on its line: kept as an advisory for its runways. The visual climb
         is drawn around the airport whatever the distance."""
-        if not (
-            self._peek("remain", "within")
-            and self._inline_vcoa
-            and self._follows_visual_climb()
-            and not self._starts_line()
-            and self._inline_vcoa[-1].cross is None
+        if (
+            not self._peek("remain", "within")
+            or self._starts_line()
+            or climb.cross is not None
         ):
             return False
         start = self._index
@@ -1788,15 +1932,12 @@ class _Parser(LegParser):
         self._expect("nm", "of")
         self._airport_name()
         self._expect("during", *VISUAL_CLIMB[1:], ".")
-        runways = self._inline_vcoa[-1].runways
-        self._keep_advisory(AdvisoryKind.VCOA_REMAIN_WITHIN, runways, start)
+        self._keep_advisory(AdvisoryKind.VCOA_REMAIN_WITHIN, climb.runways, start)
         return True
 
     def _restriction(self, runways: tuple[str, ...]) -> None:
         """restriction := [departure-word] "NA" ("at night" | "when"
         restricted-area "active") ".", after a runway header
-
-        restricted-area := "R-" nnnn [letter], e.g. ``R-3602B``
 
         When the runways' departure is not available, kept as an advisory for
         them: the route or visual climb after it is still theirs, so they are
@@ -1824,21 +1965,6 @@ class _Parser(LegParser):
             )
         self._keep_advisory(kind, runways, start)
 
-    def _restricted_area(self) -> bool:
-        token = self._token()
-        if token is None or not _RESTRICTED_AREA.fullmatch(token.text):
-            return False
-        self._index += 1
-        letter = self._token()
-        if (
-            letter is not None
-            and letter.start == token.end
-            and len(letter.text) == 1
-            and letter.text.isupper()
-        ):
-            self._index += 1
-        return True
-
     def _starts_shared_tail(self) -> bool:
         return (
             self._peek("...")
@@ -1849,11 +1975,13 @@ class _Parser(LegParser):
     def _peek_tail_after_thence(self) -> bool:
         """Whether the tail's legs follow the last runway group's "thence..."
         directly, with no ellipsis of their own: "thence...continue climb in
-        ...". Before a later runway header they follow some other group's."""
+        ...", "thence...⏎Aircraft departing LAA R-048 CW R-118 climb on
+        course." Before a later runway header they follow some other
+        group's."""
         return (
             self._index > 0
             and self._tokens[self._index - 1].text == "..."
-            and self._peek_any_of(CONTINUATION_WORDS)
+            and (self._peek_any_of(CONTINUATION_WORDS) or self._peek_sector_branch())
             and not self._later_runway_header()
         )
 
@@ -1975,7 +2103,8 @@ class _Parser(LegParser):
     # --- VCOA --------------------------------------------------------------
 
     def vcoa(self) -> tuple[VcoaGroup, ...]:
-        """vcoa := (vcoa-group continuation* [speed-sentence] | advisory)+
+        """vcoa := (vcoa-group continuation* [remain-within] [speed-sentence]
+        | advisory)+
 
         A sentence going on with a group's route ("... to DSD VORTAC.
         Continue climb in DSD holding pattern ...") belongs to that group
@@ -1996,6 +2125,7 @@ class _Parser(LegParser):
                 not groups or self._later_runway_header()
             ):
                 group = self._continued_vcoa(group)
+            self._remain_within_of(group)
             groups.append(self._with_speed_limit(group, first=not groups))
         return tuple(groups)
 
@@ -2019,26 +2149,41 @@ class _Parser(LegParser):
         return (*legs[:-1], *self._legs([self._leg()]))
 
     def _vcoa_group(self, runways: tuple[str, ...] | None = None) -> VcoaGroup:
-        """vcoa-group := [vcoa-runways] [atc-approval] [vcoa-runways]
-                         (visual-climb | inline-vcoa) [notify-atc]
+        """vcoa-group := [vcoa-runways] [visual-climb-minimums] [atc-approval]
+                         [vcoa-runways]
+                         (visual-climb | inline-vcoa | "cross" crossing)
+                         [notify-atc]
+
+        visual-climb-minimums := "for climb in visual conditions" minimums "."
 
         ``runways`` is the runway header already read, if any. The approval
         changes nothing drawn, so a group may leave it out ("Rwy 12, for climb
         in visual conditions, cross ...") or print it before its runways
         ("Obtain ATC approval for VCOA when requesting IFR clearance.⏎Rwys 2,
-        14, climb in visual conditions to cross ...").
+        14, climb in visual conditions to cross ..."). Under the VCOA section's
+        title, "Cross ... at or above ..." alone is a visual climb.
         """
         if runways is None:
             runways = self._vcoa_runways()
+        self._visual_climb_minimums()
         approved = self._atc_approval()
         if approved and not runways and self._peek_vcoa_runways():
             runways = self._vcoa_runways()
         if self._peek(*VISUAL_CLIMB):
             group = self._inline_visual_climb(runways)
+        elif self._vcoa_section and self._accept("cross"):
+            group = self._crossing(runways)
+            self._notify_atc()
         else:
             group = self._visual_climb(runways)
             self._notify_atc()
         return group
+
+    def _visual_climb_minimums(self) -> None:
+        if self._peek(*VISUAL_CLIMB) and self._peek_integer(len(VISUAL_CLIMB)):
+            self._expect(*VISUAL_CLIMB)
+            self._minimums()
+            self._expect(".")
 
     def _with_speed_limit(self, group: VcoaGroup, *, first: bool) -> VcoaGroup:
         """speed-sentence := speed "." | "(" speed ")" "."
@@ -2110,7 +2255,8 @@ class _Parser(LegParser):
 
         "at" is sometimes left out ("cross Telluride RGNL airport westbound or
         above 14300"). Legs may end in "thence ..." and continue into a tail.
-        A speed limit after legs that fly nothing ("cross Rangeley Lake
+        They set out from the fix or navaid crossed, if the text names one. A
+        speed limit after legs that fly nothing ("cross Rangeley Lake
         airport at or above 4000 before proceeding on course, do not exceed
         210 KIAS until leaving 4000.") limits the visual climb itself.
         """
@@ -2121,7 +2267,7 @@ class _Parser(LegParser):
         self._expect("or", "above")
         feet = self._integer()
         self._accept("msl")
-        self._last_fix = None
+        self._last_fix = cross
         first = [] if heading is None else [self._crossing_heading(heading)]
         legs = self._with_written_tail(self._legs(first))
         speed = None
@@ -2159,7 +2305,7 @@ class _Parser(LegParser):
 
     def _airport_name(self) -> None:
         """airport-name := (Capitalized-word ["'s"] | "/" | "(" | ")" | "-")+
-                           ["airport" | "seaplane base"]
+                           [n] ["airport" | "seaplane base"]
 
         The name has at least one mixed-case word and no navaid type, so a
         navaid or fix is never mistaken for the airport. A lowercase "at",
@@ -2169,8 +2315,10 @@ class _Parser(LegParser):
         joins hyphens
         ("Harriman-and-West");
         a word may be possessive ("Eagle's Nest"). The first word may be
-        printed in lowercase ("coastal Carolina Rgnl airport"). The name ends
-        before "at or" and before a direction such as "southeast bound".
+        printed in lowercase ("coastal Carolina Rgnl airport"), and the last
+        word before "at or above" may be a number ("Palmdale Rgnl/USAF Plant
+        42"). The name ends before "at or" and before a direction such as
+        "southeast bound".
         """
         start = self._index
         while not self._peek("at", "or") and not self._peek_bound():
@@ -2181,6 +2329,7 @@ class _Parser(LegParser):
                 self._is_airport_name_token(self._token())
                 or self._peek_name_connector()
                 or self._peek_lowercase_name_start(start)
+                or self._peek_name_number(start)
             ):
                 break
             self._index += 1
@@ -2199,6 +2348,13 @@ class _Parser(LegParser):
             and token.text.islower()
             and following is not None
             and _is_name_word(following.text)
+        )
+
+    def _peek_name_number(self, start: int) -> bool:
+        return (
+            self._index > start
+            and self._peek_integer()
+            and self._peek("at", "or", "above", offset=1)
         )
 
     def _peek_name_connector(self) -> bool:

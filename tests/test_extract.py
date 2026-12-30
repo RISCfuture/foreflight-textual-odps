@@ -169,8 +169,17 @@ Rwy 15, climb heading 150° to 7000 before proceeding on course. CON''T"""
             "TAKEOFF MINS                                    SW-4",
             "TAKEOFF MINS                                    AK",
             "TAKEOFF MINS                                    PAC",
+            "          ".join(["CORRECTED COPY: SC-2, 24 DEC 26 to 21 JAN 27"] * 2),
         ],
-        ids=["old", "old-volume", "new", "new-volume", "new-AK", "new-PAC"],
+        ids=[
+            "old",
+            "old-volume",
+            "new",
+            "new-volume",
+            "new-AK",
+            "new-PAC",
+            "corrected",
+        ],
     )
     def test_page_banner_is_removed(self, banner):
         page = f"""\

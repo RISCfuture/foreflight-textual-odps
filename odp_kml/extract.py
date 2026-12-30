@@ -24,13 +24,16 @@ from .dtpp import AirportMeta
 from .lines import canonical_title, is_amendment, join_lines
 
 # The banner is ``T TAKEOFF MINS  SW-4  T`` through cycle 2610 and
-# ``TAKEOFF MINS  SW-4`` from 2611; either may omit the volume code.
+# ``TAKEOFF MINS  SW-4`` from 2611; either may omit the volume code. A volume
+# reissued within its cycle prints ``CORRECTED COPY: SC-2, 24 DEC 26 to
+# 21 JAN 27`` twice across the top of each page.
 _PAGE_FURNITURE = re.compile(
     r"T TAKEOFF MINS\b.*T"
     r"|TAKEOFF MINS(?:\s+(?:AK|EC|NC|NE|NW|PAC|SC|SE|SW)(?:-\d)?)?"
     r"|L\d+"
     r"|\d{5}(?:\s+L\d+)?"
     r"|\d{2} [A-Z]{3} \d{4} to \d{2} [A-Z]{3} \d{4}.*"
+    r"|CORRECTED COPY: .*"
 )
 # Only the Latin ligatures: full NFKC would also rewrite ``º`` and ``⁄``.
 _LIGATURES = str.maketrans(

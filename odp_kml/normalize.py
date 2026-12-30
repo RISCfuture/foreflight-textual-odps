@@ -106,6 +106,22 @@ def _drop_heading_decimals(text: str) -> str:
     )
 
 
+def _drop_inbound_decimals(text: str) -> str:
+    """``210.00 inbound``, a hold's inbound course, reads ``210 inbound``."""
+    return re.sub(r"\b(\d{3})\.0+(?= inbound\b)", r"\1", text, flags=re.IGNORECASE)
+
+
+def _join_compass_words(text: str) -> str:
+    """``south- westbound``, a compass point broken at a line's end, reads
+    ``southwestbound``."""
+    return re.sub(
+        r"\b(north|south)-\s+(?=(?:east|west)(?:\s?bound)?\b)",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
 def _drop_thousands_separators(text: str) -> str:
     """``10,000`` becomes ``10000``; a list such as ``1,200,300`` is left alone."""
     return re.sub(r"(?<![\d,])(\d{1,2}),(\d{3})(?![\d,])", r"\1\2", text)
@@ -193,6 +209,8 @@ _SUBSTITUTIONS: tuple[Callable[[str], str], ...] = (
     _spell_hyphenated_radials,
     _space_headings,
     _drop_heading_decimals,
+    _drop_inbound_decimals,
+    _join_compass_words,
     _hyphenate_climb_in_hold,
     _spell_at_or_above,
     _drop_thousands_separators,

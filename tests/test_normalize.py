@@ -14,6 +14,8 @@ class TestNormalize:
             ("heading 325º CW", "heading 325° CW"),
             ("climb heading130° to", "climb heading 130° to"),
             ("heading 045.00 and SNS", "heading 045 and SNS"),
+            ("LT, 210.00 inbound", "LT, 210 inbound"),
+            ("airport south- westbound at", "airport southwestbound at"),
             ("thence…", "thence..."),
             ("thence . . .", "thence ..."),
             ("thence. . .\n. . .direct", "thence...\n...direct"),

@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from . import dtpp, nasr
@@ -418,11 +418,13 @@ def _draw_in_part(
     params: DisplayParams,
 ) -> tuple[AirportDrawing | None, list[Failure]]:
     """The whole procedure drawn; failing that, each part drawn on its own
-    and the drawable ones merged, with the parts that failed. Heading-range
-    wedges are laid out once the parts are merged, so parts can share one.
+    and the drawable ones merged, with the parts that failed. A part for
+    several runways that fails is drawn from those of them it draws from.
+    Heading-range wedges are laid out once the parts are merged, so parts can
+    share one.
 
-    Raises the whole procedure's error when it has at most one part or no
-    part draws. ``None`` when there is no part to draw.
+    Raises the whole procedure's error when no part draws. ``None`` when
+    there is no part to draw.
     """
     airport = find_airport(nasr_data, lid)
     procedure = _from_every_runway(procedure, airport)
@@ -437,18 +439,53 @@ def _draw_in_part(
     try:
         return lay_out_wedges(traced(procedure), params), []
     except (ResolveError, Degenerate) as error:
-        if len(parts) == 1:
-            raise
         whole_error = error
     drawings, failed = [], []
     for name, part in parts:
         try:
             drawings.append(traced(part))
         except (ResolveError, Degenerate) as error:
-            failed.append((name, error))
+            drawn, undrawn = _traced_without_failing_runways(part, traced)
+            if drawn is not None:
+                drawings.append(drawn)
+            failed += undrawn if drawn is not None else [(name, error)]
     if not drawings:
         raise whole_error
     return lay_out_wedges(_merged(drawings), params), failed
+
+
+def _traced_without_failing_runways(
+    part: Procedure, traced: Callable[[Procedure], AirportDrawing]
+) -> tuple[AirportDrawing | None, list[Failure]]:
+    """A runway group's part traced from the runways that each trace alone,
+    and the runways that fail: "Rwys 17, 29, 35, climb runway heading to 400
+    before turning" is still certain from 17 and 35 when NASR has no runway
+    29. ``None`` when the runways left do not trace together, as when they
+    enter the shared tail differently."""
+    if not part.runway_groups:
+        return None, []
+    (group,) = part.runway_groups
+
+    def flown_from(runways: tuple[str, ...]) -> AirportDrawing:
+        flown = dataclasses.replace(group, runways=runways)
+        return traced(dataclasses.replace(part, runway_groups=(flown,)))
+
+    failed: dict[str, ResolveError | Degenerate] = {}
+    for runway in group.runways:
+        try:
+            flown_from((runway,))
+        except (ResolveError, Degenerate) as error:
+            failed[runway] = error
+    kept = tuple(runway for runway in group.runways if runway not in failed)
+    if not (kept and failed):
+        return None, []
+    try:
+        drawn = flown_from(kept)
+    except ResolveError, Degenerate:
+        return None, []
+    return drawn, [
+        (_runways_part((runway,)), error) for runway, error in failed.items()
+    ]
 
 
 def _from_every_runway(procedure: Procedure, airport: nasr.Airport) -> Procedure:

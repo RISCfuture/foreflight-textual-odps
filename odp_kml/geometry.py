@@ -540,7 +540,13 @@ def _draw_shared_tail(ctx: _Context, pens: list[_Pen], legs: tuple[Leg, ...]) ->
         if not all(pending):
             raise Degenerate("shared tail start mismatch", "turns into the tail")
         for pen in pens:
-            _draw_legs(pen, legs[:1], pen.pending_direction, after=_second(legs))
+            _draw_legs(
+                pen,
+                legs[:1],
+                pen.pending_direction,
+                after=_second(legs),
+                under_way=True,
+            )
         legs = legs[1:]
         if not legs:
             _end_routes(pens)
@@ -555,7 +561,7 @@ def _draw_shared_tail(ctx: _Context, pens: list[_Pen], legs: tuple[Leg, ...]) ->
     )
     first.name = f"RWY {'/'.join(first.runways)}"
     first.group = ()
-    _draw_legs(first, legs)
+    _draw_legs(first, legs, under_way=True)
     _end_routes([first])
 
 
@@ -653,11 +659,15 @@ def _draw_vcoa(ctx: _Context, vcoa: VcoaGroup) -> None:
     if vcoa.speed is not None:
         ctx.label(speed_label(vcoa.speed), offset(centre, 180.0, radius))
     if _departs_toward_something(vcoa.then):
-        outward = _departure_bearing(ctx, centre, vcoa.then[0])
+        if _holds_at_crossing(vcoa):
+            start, outward = centre, 0.0
+        else:
+            outward = _departure_bearing(ctx, centre, vcoa.then[0])
+            start = offset(centre, outward, radius)
         pen = _Pen(
             ctx,
             name,
-            offset(centre, outward, radius),
+            start,
             outward,
             0.0,
             vcoa.at_or_above,
@@ -681,13 +691,25 @@ def _departs_toward_something(legs: tuple[Leg, ...]) -> bool:
     )
 
 
+def _holds_at_crossing(vcoa: VcoaGroup) -> bool:
+    """Whether the visual climb goes straight into a hold at the fix it
+    crosses, flying nowhere first."""
+    first = vcoa.then[0]
+    return (
+        isinstance(first, ClimbInHold)
+        and vcoa.cross is not None
+        and first.fix.ident == vcoa.cross.ident
+    )
+
+
 def _dash_starts(count: int) -> list[float]:
     return [360 * i / count for i in range(count)]
 
 
 def _departure_bearing(ctx: _Context, centre: Vec, leg: Leg) -> float:
-    """Bearing from the VCOA circle's centre toward the first leg's target,
-    or the compass direction it proceeds in."""
+    """Bearing from the VCOA circle's centre toward the first leg's target, or
+    along the radial flown outbound from a navaid there, or the compass
+    direction it proceeds in."""
     match leg:
         case ClimbingTurn(then=then):
             return _departure_bearing(ctx, centre, then)
@@ -703,6 +725,8 @@ def _departure_bearing(ctx: _Context, centre: Vec, leg: Leg) -> float:
             _unsupported(leg)
     target = ctx.xy(ident)
     if distance(centre, target) < ARRIVAL_TOLERANCE_NM:
+        if isinstance(leg, Radial) and leg.outbound:
+            return _radial_true(ctx, leg)
         _unsupported(leg)
     return bearing(centre, target)
 
@@ -768,9 +792,16 @@ def _draw_legs(
     legs: tuple[Leg, ...],
     direction: Turn | None = None,
     after: Leg | None = None,
+    *,
+    under_way: bool = False,
 ) -> None:
     """Draw `legs` in order; `direction` is a turn owed to the first of them,
-    and `after` the leg the route flies once they are done."""
+    `after` the leg the route flies once they are done, and `under_way`
+    whether it has flown others before them.
+
+    A heading range after another leg, with every heading in it behind the
+    aircraft and no turn printed, is refused: the text leaves open which way
+    round to go."""
     pen.ctx.group = pen.group
     for index, leg in enumerate(legs):
         start, course = pen.at, pen.course
@@ -784,7 +815,15 @@ def _draw_legs(
             ),
             None,
         )
-        _draw_leg(pen, leg, direction if index == 0 else None)
+        turn = direction if index == 0 else None
+        if (
+            isinstance(leg, HeadingRange)
+            and (under_way or index)
+            and turn is None
+            and _all_behind(pen, leg)
+        ):
+            raise Degenerate("heading range without a turn", repr(leg))
+        _draw_leg(pen, leg, turn)
         pen.straight_out &= _keeps_to_runway_course(leg)
         if not isinstance(leg, Thence):
             pen.open_heading = _leaves_open_heading(leg)
@@ -818,6 +857,9 @@ def _require_only_on_course(legs: tuple[Leg, ...]) -> None:
 
 
 def _speed_restriction(leg: Leg) -> SpeedRestriction | None:
+    """The limit labelled where `leg` begins; a hold's is labelled beside it."""
+    if isinstance(leg, ClimbInHold):
+        return None
     if isinstance(leg, ClimbingTurn):
         return getattr(leg.then, "speed", None) if leg.then is not None else None
     return getattr(leg, "speed", None)
@@ -981,6 +1023,19 @@ def _heading_range(pen: _Pen, leg: HeadingRange, direction: Turn | None) -> None
         direction,
     )
     ctx.wedges.append(wedge)
+
+
+def _all_behind(pen: _Pen, leg: HeadingRange) -> bool:
+    """Whether every heading in the range is over 90° off the pen's course,
+    either way."""
+    for sector in leg.sectors:
+        start, sweep = pen.ctx.heading_true(sector.start), _sector_sweep(sector)
+        into = wrap180(pen.course - start)
+        nearest = min(abs(into), abs(wrap180(into - sweep)))
+        inside = (into if sweep > 0 else -into) % 360 <= abs(sweep)
+        if inside or nearest <= 90:
+            return False
+    return True
 
 
 def _sector_branch(pen: _Pen, leg: SectorBranch) -> None:
@@ -1646,6 +1701,17 @@ def _on_joined_radial(pen: _Pen, leg: Radial) -> bool:
     )
 
 
+def _sets_out_on_radial(pen: _Pen, leg: Radial, heading: float) -> bool:
+    """Whether a visual climb's route leaves on the radial, inbound: the point
+    it crosses lies on the radial and the heading runs toward the navaid."""
+    return (
+        pen.runway_course is None
+        and not leg.outbound
+        and abs(wrap180(heading - pen.course)) <= MIN_INTERCEPT_DEG
+        and _on_joined_radial(pen, leg)
+    )
+
+
 def _roll_out_beside_radial(
     pen: _Pen, leg: Radial, track: float, direction: Turn
 ) -> None:
@@ -1722,11 +1788,13 @@ def _intercept_on[L: (Radial, HeadingAndRadial)](
     it behind, or too close), a runway's route that rolls out on the heading
     already on the radial has joined it there, and turns straight onto it;
     one that nearly parallels the radial converges on it from within
-    half-scale of it.
+    half-scale of it. So has a visual climb's route that sets out on the
+    radial (`_sets_out_on_radial`) on a heading that nearly parallels it.
     """
     ctx = pen.ctx
     radial_course = _radial_true(ctx, leg)
     navaid = ctx.xy(leg.navaid.ident)
+    set_out_on_radial = direction is None and _sets_out_on_radial(pen, leg, heading)
     points, heading_side = pen.turn_onto(heading, direction)
     heading_start = pen.at
     converging = False
@@ -1735,7 +1803,10 @@ def _intercept_on[L: (Radial, HeadingAndRadial)](
     except Degenerate as refusal:
         if not (
             isinstance(leg, HeadingAndRadial)
-            and _rolled_out_on_radial(pen, refusal, navaid, radial_course)
+            and (
+                _rolled_out_on_radial(pen, refusal, navaid, radial_course)
+                or (set_out_on_radial and refusal.signature == RADIAL_COLINEAR)
+            )
         ):
             raise
         leg = _with_sense(ctx, leg, heading_start, heading)
@@ -2412,6 +2483,13 @@ def _climb_in_hold(pen: _Pen, leg: ClimbInHold) -> None:
     inbound_middle = offset(fix, inbound + 180, length / 2)
     label_at = offset(inbound_middle, inbound - 90 * side, ctx.params.label_offset_nm)
     ctx.label(hold_label(spec, leg.until, ctx.params.label_style), label_at)
+    if leg.speed is not None:
+        outbound_side = offset(
+            inbound_middle,
+            inbound + 90 * side,
+            2 * ctx.radius + ctx.params.label_offset_nm,
+        )
+        ctx.label(speed_label(leg.speed), outbound_side)
     pen.at, pen.course, pen.fix = fix, inbound, ident
     if isinstance(leg.until, Altitude):
         pen.base_alt_ft, pen.along_nm = leg.until.feet, 0.0

@@ -317,11 +317,13 @@ class HoldSpec:
 
 @dataclasses.dataclass(frozen=True)
 class ClimbInHold:
-    """Climb in a holding pattern at a fix."""
+    """Climb in a holding pattern at a fix. `speed` limits the hold alone
+    ("Do not exceed 175 KIAS when climb-in-hold")."""
 
     fix: NavaidRef | FixRef
     hold: HoldSpec | None
     until: Until | None = None
+    speed: SpeedRestriction | None = None
 
 
 @dataclasses.dataclass(frozen=True)
