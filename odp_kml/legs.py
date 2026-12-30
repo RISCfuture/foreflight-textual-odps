@@ -127,6 +127,8 @@ _BOUND_TOLERANCE_DEG = 67.5
 # ("V-23").
 _AIRWAY = re.compile(r"[VTJQ]\d+")
 _AIRWAY_LETTERS = frozenset("VTJQ")
+# Restricted areas carry four digits ("R-5311"), radials three ("R-072").
+_RESTRICTED_AREA = re.compile(r"R-\d{4}")
 
 
 class LegParser(TokenStream):
@@ -156,12 +158,14 @@ class LegParser(TokenStream):
         ("..., or for climb in visual conditions") begins, where "(RADAR
         required)." closes their sentence, and where the text ends right after
         a "before ..." clause that lacks its period. Tracks
-        the fix each leg ends at, for a hold that names none. A speed limit
+        the fix each leg ends at, for a hold that names none; with no leg read
+        yet, the one the caller has reached. A speed limit
         after "before proceeding on course" limits the last leg flown; with no
         leg flown before it, the legs end before the limit, which a visual
         climb puts on the climb itself.
         """
-        self._last_fix = end_fix(legs[-1]) if legs else None
+        if legs:
+            self._last_fix = end_fix(legs[-1])
         while True:
             if legs and isinstance(legs[-1], SectorBranch):
                 return tuple(legs)
@@ -962,8 +966,27 @@ class LegParser(TokenStream):
         return speed, fix
 
     def _with_speed_sentence(self, legs: tuple[Leg, ...]) -> tuple[Leg, ...]:
-        """`legs` with a speed-limit sentence applied to the last leg flown."""
+        """`legs` with a speed-limit sentence applied to the last leg flown,
+        or to the climb in hold it names."""
+        if (speed := self._hold_speed_sentence()) is not None:
+            if not isinstance(legs[-1], ClimbInHold):
+                raise self._error("speed limit in a hold not just flown")
+            return (*legs[:-1], dataclasses.replace(legs[-1], speed=speed))
         return self._with_last_flown_speed(legs, *self._speed_sentence())
+
+    def _hold_speed_sentence(self) -> SpeedRestriction | None:
+        """hold-speed := "Do not exceed" nnn "KIAS when climb-in-hold." """
+        start = self._index
+        if self._accept("do", "not", "exceed") and self._peek_integer():
+            kias = self._integer()
+            self._accept("kias")
+            when = self._position()
+            if self._accept("when", "climb", "-", "in", "-", "hold"):
+                phrase = self._slice_from(when)
+                self._expect(".")
+                return SpeedRestriction(kias, phrase)
+        self._index = start
+        return None
 
     def _with_last_flown_speed(
         self,
@@ -999,7 +1022,9 @@ class LegParser(TokenStream):
     def _with_speed(self, leg: Leg, speed: SpeedRestriction) -> Leg:
         if isinstance(leg, ClimbingTurn) and leg.then is not None:
             return dataclasses.replace(leg, then=self._with_speed(leg.then, speed))
-        if not any(field.name == "speed" for field in dataclasses.fields(leg)):
+        if isinstance(leg, ClimbInHold) or not any(
+            field.name == "speed" for field in dataclasses.fields(leg)
+        ):
             raise self._error(f"speed restriction after {type(leg).__name__}")
         return dataclasses.replace(leg, speed=speed)
 
@@ -1267,6 +1292,7 @@ class LegParser(TokenStream):
         | ClimbHeading
         | HeadingAndRadial
         | Radial
+        | HeadingRange
         | ProceedOnCourse
     ):
         """continue-climb := continue-climb-words (direct | continue-on-course
@@ -1342,23 +1368,28 @@ class LegParser(TokenStream):
         return self._peek_any_of(_ROUTE_PREPOSITIONS) and (
             self._peek("heading", offset=1)
             or self._peek("hdg", offset=1)
+            or self._peek("a", "heading", "between", offset=1)
             or self._peek("the", offset=1)
             or self._peek_navaid(1)
             or self._peek_bearing_course(1)
         )
 
-    def _on_route(self) -> ClimbHeading | HeadingAndRadial | Radial:
-        """on-route := ("on" | "via") (heading-leg | radial-leg), a leg printed
-        without "climb": "direct SLI VORTAC then on SLI VORTAC R-210 to PADDR
-        INT", "...via heading 280° to intercept MZB R-160"."""
+    def _on_route(self) -> HeadingRange | ClimbHeading | HeadingAndRadial | Radial:
+        """on-route := ("on" | "via") (heading-range | heading-leg | radial-leg),
+        a leg printed without "climb": "direct SLI VORTAC then on SLI VORTAC
+        R-210 to PADDR INT", "...via heading 280° to intercept MZB R-160",
+        "climb on heading 104° to 9600, then on a heading between 030° CW to
+        100° from DER"."""
         self._expect_any(*_ROUTE_PREPOSITIONS)
+        if self._peek_heading_range():
+            return self._heading_range()
         if self._peek_heading():
             return self._heading_leg()
         return self._radial_leg()
 
-    def _proceed(self) -> Radial | Direct:
-        """proceed := "proceed" (("on" | "via") radial-leg | direct
-        | "to" target)
+    def _proceed(self) -> HeadingRange | Radial | Direct:
+        """proceed := "proceed" (("on" | "via") (heading-range | radial-leg)
+        | direct | "to" target)
 
         "Proceed to BQU VOR/DME" goes direct to it, as "proceed direct BQU
         VOR/DME" does.
@@ -1371,6 +1402,8 @@ class LegParser(TokenStream):
             return Direct(self._target())
         if not self._accept_any("on", "via"):
             raise self._unmatched()
+        if self._peek_heading_range():
+            return self._heading_range()
         return self._radial_leg()
 
     def _direct(self) -> Direct:
@@ -1418,7 +1451,8 @@ class LegParser(TokenStream):
 
     def _heading_range(self) -> HeadingRange:
         """heading-range := ["a"] ("heading" | "hdg") ["between"] sector
-        ("or" ["between"] sector)* ["from" "DER"] [until | climb-gradient]
+        ("or" ["between"] sector)* ["from" "DER"] [avoidance | until
+        | climb-gradient]
 
         "Between" may be left out ("climb on a heading 316° CW 052° from DER"):
         the sector's CW or CCW still makes it a range.
@@ -1435,10 +1469,42 @@ class LegParser(TokenStream):
             self._accept("between")
             sectors.append(self._sector())
         self._accept("from", "der")
+        if self._accept_avoidance():
+            return HeadingRange(tuple(sectors))
         until = self._until()
         if until is None:
             self._accept_climb_gradient()
         return HeadingRange(tuple(sectors), until)
+
+    def _accept_avoidance(self) -> bool:
+        """avoidance := "to avoid" restricted-area ["and unmarked tethered
+        balloon up to" nnnn "MSL"], why the headings are limited, which
+        changes nothing drawn."""
+        if not self._accept("to", "avoid"):
+            return False
+        if not self._restricted_area():
+            raise self._unmatched()
+        if self._accept("and", "unmarked", "tethered", "balloon", "up", "to"):
+            self._integer()
+            self._expect("msl")
+        return True
+
+    def _restricted_area(self) -> bool:
+        """restricted-area := "R-" nnnn [letter], e.g. ``R-3602B``, consumed;
+        whether there is one."""
+        token = self._token()
+        if token is None or not _RESTRICTED_AREA.fullmatch(token.text):
+            return False
+        self._index += 1
+        letter = self._token()
+        if (
+            letter is not None
+            and letter.start == token.end
+            and len(letter.text) == 1
+            and letter.text.isupper()
+        ):
+            self._index += 1
+        return True
 
     def _peek_climb_gradient(self) -> bool:
         offset = int(self._peek(","))
@@ -2157,7 +2223,7 @@ class LegParser(TokenStream):
         self,
     ) -> tuple[NavaidRef | FixRef, tuple[HeadingSector, ...], bool]:
         """fix-sectors := branch-lead target (("heading" | "hdg") sector
-        | radial-sector ("and" radial-sector)*)
+        | radial-sector ("and" radial-sector)* | "on radials" sector)
 
         branch-lead := ["all"] "aircraft departing" ["on"] | "departures via"
 
@@ -2172,6 +2238,8 @@ class LegParser(TokenStream):
             return fix, (self._sector(),), False
         if not isinstance(fix, NavaidRef):
             raise self._error("radial of a fix")
+        if self._accept("on", "radials"):
+            return fix, (self._sector(),), True
         sectors = [self._radial_sector()]
         while self._accept("and"):
             sectors.append(self._radial_sector())
@@ -2370,7 +2438,8 @@ class LegParser(TokenStream):
     def _hold_until(
         self,
     ) -> tuple[Altitude | EnrouteAltitude | None, NavaidRef | FixRef | None]:
-        """hold-until := "to" (nnnn | enroute) | "until" altitude-constraint
+        """hold-until := "to" (nnnn | enroute | altitude-constraint)
+        | "until" altitude-constraint
         | "to" ("cross" | "depart") <fix> altitude-constraint
 
         Returns the altitude and the fix crossed, if one is named.
@@ -2383,7 +2452,8 @@ class LegParser(TokenStream):
             start = self._position()
             self._expect("to")
             return self._enroute(AltitudeKind.TO, start), None
-        if self._accept("until"):
+        if self._accept("until") or self._peek("to", "at"):
+            self._accept("to")
             return self._altitude_constraint(), None
         self._expect("to")
         self._expect_any(*_CROSSINGS)
@@ -2397,6 +2467,7 @@ class LegParser(TokenStream):
                 self._peek_integer(offset + 1)
                 or self._peek_enroute(offset + 1)
                 or self._peek_any_of(_CROSSINGS, offset + 1)
+                or self._peek("at", "or", offset=offset + 1)
             )
         ) or self._peek("until", "at", offset=offset)
 

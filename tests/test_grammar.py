@@ -1722,6 +1722,19 @@ def at_or_above(feet: int) -> Altitude:
             ),
             id="headings at a fix, continuing a runway's route",
         ),
+        pytest.param(
+            "Rwy 8, climbing left turn direct GUP VORTAC, thence...\nAircraft "
+            "departing GUP VORTAC on radials 161° CW 336° climb on course. All other "
+            "aircraft climb in GUP holding pattern (SW, right turns, 047° inbound) to "
+            "3000.",
+            SectorBranch(
+                NavaidRef("GUP", NavaidType.VORTAC),
+                (HeadingSector(161, 336, clockwise=True),),
+                True,
+                (ClimbInHold(GUP, HoldSpec(Compass8.SW, Turn.RIGHT, 47), to(3000)),),
+            ),
+            id="sector printed on radials, below thence with no ellipsis",
+        ),
     ],
 )
 def test_sector_branch_at_the_fix_just_reached(text, branch):
@@ -1918,6 +1931,66 @@ def test_heading_range_group_need_not_continue_to_the_shared_tail():
 
     assert [len(group.legs) for group in procedure.runway_groups] == [1, 2]
     assert procedure.shared_tail is not None
+
+
+DTA_HOLD_SENTENCE = (
+    "limb in DTA VORTAC holding pattern (South, left turns, 004° inbound) to 9600"
+)
+DTA_OR_VISUAL_CLIMB = (
+    "Rwy 4, climbing left turn on DTA R-141 to DTA VORTAC, c"
+    f"{DTA_HOLD_SENTENCE} or for climb in visual conditions cross Fillmore Muni "
+    "airport at or above 6600, then climb on DTA R-146 to DTA VORTAC. Continue c"
+)
+
+
+def test_sentence_ending_the_runways_own_route_continues_its_visual_climb():
+    procedure = parse_departure_procedure(
+        f"{DTA_OR_VISUAL_CLIMB}{DTA_HOLD_SENTENCE}.", airport="XXX", amendment=None
+    )
+
+    (group,), (vcoa,) = procedure.runway_groups, procedure.vcoa
+    assert isinstance(vcoa.then[-1], ClimbInHold)
+    assert vcoa.then[-1] == group.legs[-1]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{DTA_OR_VISUAL_CLIMB}{DTA_HOLD_SENTENCE.replace('9600', '9000')}.",
+        f"{DTA_OR_VISUAL_CLIMB}{DTA_HOLD_SENTENCE}.".replace(
+            ", then climb on DTA R-146 to DTA VORTAC", ""
+        ),
+    ],
+    ids=["another altitude", "visual climb not at the hold's fix"],
+)
+def test_sentence_that_may_not_continue_the_visual_climb_is_unread(text):
+    assert signature_of(text).startswith("unmatched phrase")
+
+
+@pytest.mark.parametrize(
+    ("holds", "borrowed"),
+    [
+        (("338",), HoldSpec(Compass8.S, Turn.RIGHT, 338)),
+        (("338", "350"), None),
+    ],
+    ids=["the one pattern printed there", "two patterns printed there"],
+)
+def test_hold_printed_without_its_pattern_takes_it_from_the_text(holds, borrowed):
+    routes = "\n".join(
+        f"Rwy {number}, climb direct BKE VOR/DME, climb in BKE VOR/DME holding "
+        f"pattern (hold S, right turns, {inbound}° inbound) to 9000."
+        for number, inbound in enumerate(holds, start=1)
+    )
+    text = (
+        f"{routes}\nRwy 35, for climb in visual conditions, cross BKE VOR/DME at or "
+        "above 6900, then climb-in-hold to at or above MEA/MCA for route of flight."
+    )
+
+    (vcoa,) = parse_procedure(sections_of(text), airport="XXX").vcoa
+
+    (hold,) = vcoa.then
+    assert (hold.fix.ident, hold.hold) == ("BKE", borrowed)
+    assert hold.until.kind == AltitudeKind.AT_OR_ABOVE
 
 
 def _vcoa(runways, feet, then=None, cross=None, bound=None):
@@ -2455,6 +2528,23 @@ def test_parses_vcoa_for_all_runways(text):
             9200,
             id="no cross",
         ),
+        pytest.param(
+            "Cross Iliamna airport at or above 2900 MSL before proceeding on course.",
+            (),
+            2900,
+            id="cross alone",
+        ),
+        pytest.param(
+            "Rwys 12, 30, for climb in visual conditions 1700-2 1/2. Obtain ATC "
+            "approval for VCOA when requesting IFR clearance. Climb in visual "
+            "conditions to cross Vandenberg airport at or above 1900 before "
+            "proceeding on course. Remain within 4 NM of Vandenberg airport during "
+            "climb in visual conditions.\nNOTE: Aircrews must notify ATC prior to "
+            "executing this VCOA procedure.",
+            ("12", "30"),
+            1900,
+            id="its minimums first, advisories after",
+        ),
     ],
 )
 def test_parses_vcoa_section_wordings(text, runways, feet):
@@ -2471,6 +2561,7 @@ def test_parses_vcoa_section_wordings(text, runways, feet):
         "Harriman-and-West airport",
         "Sparta/Fort Mc Coy airport",
         "coastal Carolina Rgnl airport",
+        "Palmdale Rgnl/USAF Plant 42",
     ],
 )
 def test_vcoa_crossing_names_the_airport_in_its_own_words(name):
@@ -2597,6 +2688,43 @@ def test_speed_limit_sentence_after_the_last_of_several_vcoa_crossings_is_unread
         parse_vcoa(text)
 
     assert error.value.signature == "speed limit after several visual climbs"
+
+
+def test_hold_pattern_is_not_taken_from_text_only_partly_read():
+    procedure, unparsed = read_in_part(
+        "Rwy 8, climb direct BKE VOR/DME, climb in BKE VOR/DME holding pattern (hold "
+        "S, right turns, 338° inbound) to 9000.\nRwy 31, climb banana (hold N, left "
+        "turns, 158° inbound).\nRwy 35, for climb in visual conditions, cross BKE "
+        "VOR/DME at or above 6900, then climb-in-hold to 9000."
+    )
+
+    assert [runways for runways, _, _ in unparsed] == [("31",)]
+    assert procedure.vcoa[0].then[0].hold is None
+
+
+def _visual_climb_with_speed_until(end):
+    return (
+        "Rwys 7, 25, for climb in visual conditions: cross Ona Airpark at or above "
+        f"2300 MSL before proceeding on course. Do not exceed 180 KIAS until {end}."
+    )
+
+
+def test_speed_limit_until_crossing_the_airport_limits_the_visual_climb():
+    end = "crossing Ona Airpark on course"
+
+    procedure = parse_departure_procedure(
+        _visual_climb_with_speed_until(end), airport="XXX", amendment=None
+    )
+
+    assert procedure.vcoa == (
+        dataclasses.replace(_vcoa(("7", "25"), 2300), speed=SpeedRestriction(180, end)),
+    )
+
+
+def test_speed_limit_until_crossing_somewhere_else_is_unread():
+    text = _visual_climb_with_speed_until("crossing Smith Fld on course")
+
+    assert signature_of(text) == 'unmatched phrase "do not exceed <n>"'
 
 
 def test_vcoa_crossing_a_navaid_is_not_the_airport():
